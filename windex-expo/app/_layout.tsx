@@ -82,6 +82,8 @@ function RootNavigator() {
       router.push('/groups');
     } else if (route === 'activity') {
       router.push('/activity');
+    } else if (route === 'cup') {
+      router.push('/cup');
     }
   };
 
@@ -99,6 +101,7 @@ function RootNavigator() {
         <Stack.Screen name="metrics" options={{ headerShown: false }} />
         <Stack.Screen name="activity/index" options={{ headerShown: false }} />
         <Stack.Screen name="activity/[id]" options={{ headerShown: false }} />
+        <Stack.Screen name="cup/index" options={{ headerShown: false }} />
         <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
       </Stack>
       {/* userName/userEmail were never passed, so the drawer footer always fell

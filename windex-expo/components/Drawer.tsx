@@ -7,6 +7,7 @@ import { Colors } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useGroup } from '@/contexts/GroupContext';
 import type { Group } from '@/lib/api';
+import { useCupAccess } from '@/lib/cup';
 
 const OLIVE = '#4B5E2A';
 
@@ -57,6 +58,8 @@ export function Drawer({ visible, onClose, onNavigate, userName, userEmail }: Dr
   const colorScheme = useColorScheme() ?? 'light';
   const colors = Colors[colorScheme];
   const { groups, myGroups, selectedGroup, selectGroup, isSuperAdmin } = useGroup();
+  // Current Windex Cup members (active, not retired) + super admins.
+  const cupAccess = useCupAccess();
 
   const sheetBg = colorScheme === 'dark' ? colors.card : '#FFFFFF';
   const textColor = colors.text;
@@ -165,6 +168,12 @@ export function Drawer({ visible, onClose, onNavigate, userName, userEmail }: Dr
               <MaterialIcons name="group" size={22} color={mutedColor} style={styles.menuIcon} />
               <Text style={[styles.menuLabel, { color: textColor }]}>Group Details</Text>
             </TouchableOpacity>
+            {cupAccess.canView && (
+              <TouchableOpacity style={styles.menuItem} onPress={() => onNavigate('cup')} activeOpacity={0.6}>
+                <MaterialIcons name="emoji-events" size={22} color={mutedColor} style={styles.menuIcon} />
+                <Text style={[styles.menuLabel, { color: textColor }]}>Windex Cup Betting</Text>
+              </TouchableOpacity>
+            )}
             {isSuperAdmin && (
               <TouchableOpacity style={styles.menuItem} onPress={() => onNavigate('activity')} activeOpacity={0.6}>
                 <MaterialIcons name="query-stats" size={22} color={mutedColor} style={styles.menuIcon} />

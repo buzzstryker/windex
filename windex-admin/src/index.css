@@ -56,3 +56,32 @@ tr.selected-row { background: #e3f2fd !important; }
 .attention-list { list-style: none; padding: 0; margin: 0; }
 .attention-list li { padding: 8px 0; border-bottom: 1px solid #eee; display: flex; justify-content: space-between; align-items: center; }
 .attention-list a { font-weight: 500; }
+/* Cup Betting (/cup-betting) — phone-first treasurer console. 16px inputs stop iOS focus zoom. */
+.cup-page { max-width: 640px; margin: 0 auto; }
+.cup-page .card h2 { font-size: 1.1rem; }
+.cup-field { margin-bottom: 14px; }
+.cup-label { display: block; font-weight: 600; margin-bottom: 4px; font-size: 14px; }
+.cup-input { width: 100%; font-size: 16px; padding: 10px 12px; border: 1px solid #ccc; border-radius: 6px; background: #fff; }
+.cup-input:disabled { background: #f3f3f3; color: #777; }
+.cup-hint { color: #666; font-size: 13px; margin: 6px 0 10px; }
+.cup-btn { font-size: 16px; padding: 12px 18px; min-height: 44px; }
+.cup-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; align-items: center; }
+.cup-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
+.cup-kv { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid #f0f0f0; font-size: 15px; }
+.cup-kv span:first-child { color: #666; }
+.cup-kv span:last-child { text-align: right; }
+.cup-list { list-style: none; margin: 0; padding: 0; }
+.cup-list-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid #f0f0f0; font-size: 15px; }
+.cup-name { flex: 1; }
+.cup-check { display: flex; align-items: center; gap: 10px; flex: 1; min-height: 32px; cursor: pointer; }
+.cup-check input { width: 22px; height: 22px; }
+.cup-attend { flex: 0 0 auto; color: #444; font-size: 14px; }
+.cup-muted { color: #888; }
+.cup-done { color: #2e7d32; font-weight: 600; }
+.cup-error { background: #ffebee; color: #c62828; }
+.cup-error-text { color: #c62828; margin: 8px 0; font-size: 14px; }
+.cup-table th, .cup-table td { padding: 8px 6px; font-size: 15px; }
+@media (max-width: 600px) {
+  .app { padding: 10px; }
+  .cup-page .card { padding: 14px; }
+}

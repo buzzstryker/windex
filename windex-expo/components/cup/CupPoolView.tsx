@@ -1,0 +1,478 @@
+/**
+ * Windex Cup betting — presentational pool view (A-Pool, parimutuel stepper,
+ * deadlines, entry progress, closed results). Data loading, Realtime and the
+ * access gate live in app/cup/index.tsx.
+ */
+import { useState } from 'react';
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+
+import {
+  formatCountdown,
+  formatDollars,
+  formatOdds,
+  formatPct,
+  formatWhen,
+  friendlyCupError,
+  placeCupTicket,
+  submitCupPick,
+  type CupClosedData,
+  type CupFinalist,
+  type CupPick,
+  type CupPool,
+  type CupProgressRow,
+  type CupTicket,
+  type CupToteRow,
+} from '@/lib/cup';
+
+export const OLIVE = '#4B5E2A';
+const MUTED = '#8E8E93';
+
+// ---------------------------------------------------------------------------
+
+export type PoolViewProps = {
+  pool: CupPool;
+  finalists: CupFinalist[];
+  tote: CupToteRow[];
+  progress: CupProgressRow[];
+  myTickets: CupTicket[];
+  myPick: CupPick | null;
+  closed: CupClosedData | null;
+  members: string[];
+  myPlayerId: string | null;
+  nameOf: (id: string) => string;
+  subjectFirstName: string;
+  now: number;
+  onChanged: () => Promise<void>;
+};
+
+export function PoolView(props: PoolViewProps) {
+  const { pool, myPlayerId, subjectFirstName } = props;
+  const isOpen = pool.status === 'open';
+  const isClosedish = pool.status === 'closed' || pool.status === 'resolved' || pool.status === 'settled';
+  const pastBell = !!pool.closes_at && new Date(pool.closes_at).getTime() <= props.now;
+  const canBet = isOpen && !pastBell && !!myPlayerId;
+
+  return (
+    <>
+      <Image source={require('@/assets/images/apool-hero.jpg')} style={cupStyles.hero} resizeMode="cover" />
+      <View style={cupStyles.titleBlock}>
+        <Text style={cupStyles.title}>A-Pool</Text>
+        <Text style={cupStyles.subtitle}>Closest to {subjectFirstName}&apos;s gross wins the pot.</Text>
+      </View>
+
+      {pool.status === 'draft' && (
+        <Banner tone="warn" text="Draft — hidden from players. Open it from windex-admin when it's ready." />
+      )}
+      {pool.status === 'closed' && <Banner tone="info" text="Betting closed — awaiting treasurer." />}
+      {(pool.status === 'resolved' || pool.status === 'settled') && (
+        <Banner tone="info" text="Betting closed — the pool has been resolved." />
+      )}
+      {isOpen && pastBell && <Banner tone="info" text="The bell has rung — betting is closed." />}
+      {isOpen && !myPlayerId && (
+        <Banner tone="info" text="Viewing as treasurer — you have no Windex Cup entry to bet with." />
+      )}
+
+      {!isClosedish && <Deadlines pool={pool} now={props.now} />}
+
+      {isClosedish && props.closed ? (
+        <ClosedResults closed={props.closed} nameOf={props.nameOf} />
+      ) : (
+        <>
+          <APoolCard {...props} canBet={canBet} />
+          <ParimutuelCard {...props} canBet={canBet} />
+          <ProgressBoard {...props} />
+        </>
+      )}
+    </>
+  );
+}
+
+function Deadlines({ pool, now }: { pool: CupPool; now: number }) {
+  const softLeft = formatCountdown(pool.soft_deadline_at, now);
+  const bellLeft = formatCountdown(pool.closes_at, now);
+  return (
+    <View style={cupStyles.card}>
+      {pool.soft_deadline_at && (
+        <View style={cupStyles.deadlineRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={cupStyles.deadlineLabel}>Soft deadline</Text>
+            <Text style={cupStyles.deadlineWhen}>
+              {formatWhen(pool.soft_deadline_at)}
+              {pool.soft_deadline_cents ? ` · have ${formatDollars(pool.soft_deadline_cents)} in` : ''}
+            </Text>
+          </View>
+          <Text style={cupStyles.countdown}>{softLeft ?? 'passed'}</Text>
+        </View>
+      )}
+      <View style={cupStyles.deadlineRow}>
+        <View style={{ flex: 1 }}>
+          <Text style={cupStyles.deadlineLabel}>Bell</Text>
+          <Text style={cupStyles.deadlineWhen}>
+            {pool.closes_at ? formatWhen(pool.closes_at) : 'The treasurer rings it'}
+          </Text>
+        </View>
+        <Text style={cupStyles.countdown}>{pool.closes_at ? bellLeft ?? 'rung' : ''}</Text>
+      </View>
+    </View>
+  );
+}
+
+function APoolCard({ pool, myPlayerId, myPick, canBet, onChanged }: PoolViewProps & { canBet: boolean }) {
+  const [value, setValue] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  if (pool.apool_stake_cents === 0) return null;
+
+  const submit = async () => {
+    setMsg(null);
+    const v = value.trim();
+    if (!/^\d+$/.test(v) || Number(v) < 1 || Number(v) > 300) {
+      setMsg({ ok: false, text: 'Enter a whole-stroke gross between 1 and 300.' });
+      return;
+    }
+    if (!myPlayerId) return;
+    setBusy(true);
+    try {
+      await submitCupPick(pool.id, myPlayerId, Number(v));
+      setValue('');
+      setMsg({ ok: true, text: `Pick saved: ${v}.` });
+      await onChanged();
+    } catch (e) {
+      setMsg({ ok: false, text: friendlyCupError(e, pool) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <View style={cupStyles.card}>
+      <Text style={cupStyles.cardTitle}>A-Pool · {formatDollars(pool.apool_stake_cents)}</Text>
+      <Text style={cupStyles.cardBody}>
+        Your pick: {myPick ? <Text style={cupStyles.bold}>{myPick.predicted_gross}</Text> : 'none yet'}
+        {myPick?.is_proxy ? ' (entered by the treasurer)' : ''}
+      </Text>
+      {canBet && (
+        <View style={cupStyles.inputRow}>
+          <TextInput
+            style={cupStyles.input}
+            value={value}
+            onChangeText={(t) => setValue(t.replace(/[^0-9]/g, ''))}
+            placeholder="Whole-stroke gross"
+            placeholderTextColor={MUTED}
+            keyboardType="number-pad"
+            maxLength={3}
+            editable={!busy}
+            onSubmitEditing={submit}
+          />
+          <Pressable style={[cupStyles.btn, busy && cupStyles.btnDisabled]} onPress={submit} disabled={busy}>
+            <Text style={cupStyles.btnText}>{myPick ? 'Change' : 'Submit'}</Text>
+          </Pressable>
+        </View>
+      )}
+      {canBet && <Text style={cupStyles.hint}>You can change your pick until the bell.</Text>}
+      {msg && <Text style={[cupStyles.msg, { color: msg.ok ? '#2E7D32' : '#C62828' }]}>{msg.text}</Text>}
+    </View>
+  );
+}
+
+function ParimutuelCard({
+  pool, finalists, tote, myTickets, myPlayerId, nameOf, canBet, onChanged,
+}: PoolViewProps & { canBet: boolean }) {
+  const [steps, setSteps] = useState<Record<string, number>>({});
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const unit = pool.unit_cents;
+  const myByFinalist = new Map<string, number>();
+  for (const t of myTickets) myByFinalist.set(t.finalist_player_id, (myByFinalist.get(t.finalist_player_id) ?? 0) + t.amount_cents);
+  const myTotal = [...myByFinalist.values()].reduce((a, b) => a + b, 0);
+  const remaining = Math.max(0, pool.parimutuel_max_cents - myTotal);
+  const iAmFinalist = !!myPlayerId && finalists.some((f) => f.player_id === myPlayerId);
+  const onOthers = [...myByFinalist.entries()]
+    .filter(([fid]) => fid !== myPlayerId)
+    .reduce((a, [, c]) => a + c, 0);
+  const othersCap = Math.max(0, pool.parimutuel_max_cents - pool.min_self_stake_cents - onOthers);
+
+  const capFor = (fid: string) => (iAmFinalist && fid !== myPlayerId ? Math.min(remaining, othersCap) : remaining);
+
+  const toteBy = new Map(tote.map((t) => [t.finalist_player_id, t]));
+  const poolTotal = tote[0]?.pool_total_cents ?? 0;
+  const rows = [...finalists].sort((a, b) => {
+    const d = (toteBy.get(b.player_id)?.total_cents ?? 0) - (toteBy.get(a.player_id)?.total_cents ?? 0);
+    return d !== 0 ? d : nameOf(a.player_id).localeCompare(nameOf(b.player_id));
+  });
+
+  const place = async (fid: string) => {
+    const n = steps[fid] ?? 0;
+    if (!myPlayerId || n <= 0) return;
+    setMsg(null);
+    setBusyId(fid);
+    try {
+      await placeCupTicket(pool.id, myPlayerId, fid, n * unit);
+      setSteps((s) => ({ ...s, [fid]: 0 }));
+      setMsg({ ok: true, text: `Placed ${formatDollars(n * unit)} on ${nameOf(fid)}.` });
+      await onChanged();
+    } catch (e) {
+      setMsg({ ok: false, text: friendlyCupError(e, pool) });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <View style={cupStyles.card}>
+      <Text style={cupStyles.cardTitle}>Cup Parimutuel</Text>
+      <Text style={cupStyles.hint}>Current odds — final odds set at close. Pool {formatDollars(poolTotal)}.</Text>
+      {myPlayerId && (
+        <Text style={cupStyles.cardBody}>
+          You have {formatDollars(myTotal)} placed · <Text style={cupStyles.bold}>{formatDollars(remaining)}</Text> of{' '}
+          {formatDollars(pool.parimutuel_max_cents)} left
+        </Text>
+      )}
+      {iAmFinalist && (
+        <Text style={cupStyles.finalistNote}>
+          You&apos;re a finalist: ≥{formatDollars(pool.min_self_stake_cents)} on yourself — any unplaced balance goes on you at close.
+        </Text>
+      )}
+
+      {rows.map((f) => {
+        const t = toteBy.get(f.player_id);
+        const mine = myByFinalist.get(f.player_id) ?? 0;
+        const n = steps[f.player_id] ?? 0;
+        const cap = Math.floor(capFor(f.player_id) / unit);
+        return (
+          <View key={f.player_id} style={cupStyles.finalistRow}>
+            <View style={cupStyles.finalistTop}>
+              <View style={{ flex: 1 }}>
+                <Text style={cupStyles.finalistName}>
+                  {nameOf(f.player_id)}
+                  {f.player_id === myPlayerId ? ' (you)' : ''}
+                  {f.is_attending ? '' : ' · not attending'}
+                </Text>
+                <Text style={cupStyles.finalistMeta}>
+                  {formatDollars(t?.total_cents ?? 0)} · {formatPct(t?.implied_pct ?? null)} · {formatOdds(t?.odds_to_one ?? null)}
+                  {mine !== 0 ? `  ·  yours ${formatDollars(mine)}` : ''}
+                </Text>
+              </View>
+            </View>
+            {canBet && (
+              <View style={cupStyles.stepperRow}>
+                <Pressable
+                  style={[cupStyles.stepBtn, n <= 0 && cupStyles.btnDisabled]}
+                  disabled={n <= 0 || busyId !== null}
+                  onPress={() => setSteps((s) => ({ ...s, [f.player_id]: Math.max(0, n - 1) }))}
+                >
+                  <Text style={cupStyles.stepText}>−</Text>
+                </Pressable>
+                <Text style={cupStyles.stepValue}>{formatDollars(n * unit)}</Text>
+                <Pressable
+                  style={[cupStyles.stepBtn, n >= cap && cupStyles.btnDisabled]}
+                  disabled={n >= cap || busyId !== null}
+                  onPress={() => setSteps((s) => ({ ...s, [f.player_id]: Math.min(cap, n + 1) }))}
+                >
+                  <Text style={cupStyles.stepText}>+</Text>
+                </Pressable>
+                <Pressable
+                  style={[cupStyles.btn, cupStyles.placeBtn, (n <= 0 || busyId !== null) && cupStyles.btnDisabled]}
+                  disabled={n <= 0 || busyId !== null}
+                  onPress={() => place(f.player_id)}
+                >
+                  {busyId === f.player_id ? (
+                    <ActivityIndicator color="#FFF" size="small" />
+                  ) : (
+                    <Text style={cupStyles.btnText}>Place</Text>
+                  )}
+                </Pressable>
+              </View>
+            )}
+          </View>
+        );
+      })}
+      {msg && <Text style={[cupStyles.msg, { color: msg.ok ? '#2E7D32' : '#C62828' }]}>{msg.text}</Text>}
+    </View>
+  );
+}
+
+function ProgressBoard({ pool, progress, members, nameOf }: PoolViewProps) {
+  const byPlayer = new Map(progress.map((p) => [p.player_id, p]));
+  const ids = Array.from(new Set([...members, ...progress.map((p) => p.player_id)]));
+  ids.sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+  const soft = pool.soft_deadline_cents;
+  const label = (p?: CupProgressRow) => {
+    if (!p || p.milestone === 'not_started') return 'Not started';
+    if (p.milestone === 'deadline_met') return `${soft ? formatDollars(soft) : 'Deadline'} in`;
+    return 'All in';
+  };
+  const entered = progress.length;
+  return (
+    <View style={cupStyles.card}>
+      <Text style={cupStyles.cardTitle}>Entry progress</Text>
+      <Text style={cupStyles.hint}>{entered} of {ids.length} entered. Amounts stay private until the bell.</Text>
+      {ids.map((id) => {
+        const p = byPlayer.get(id);
+        return (
+          <View key={id} style={cupStyles.progressRow}>
+            <Text style={cupStyles.progressName} numberOfLines={1}>{nameOf(id)}</Text>
+            <Text style={[cupStyles.progressState, p?.milestone === 'complete' && cupStyles.progressDone]}>{label(p)}</Text>
+            <Text style={cupStyles.progressPick}>{p?.has_apool_pick ? 'A-Pool ✓' : ''}</Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+function ClosedResults({ closed, nameOf }: { closed: CupClosedData; nameOf: (id: string) => string }) {
+  const odds = [...closed.odds].sort((a, b) => b.total_cents - a.total_cents);
+  const poolTotal = odds[0]?.pool_total_cents ?? 0;
+  const stakesBy = new Map<string, { fid: string; c: number }[]>();
+  for (const s of closed.stakes) {
+    const list = stakesBy.get(s.bettor_player_id) ?? [];
+    list.push({ fid: s.finalist_player_id, c: s.amount_cents });
+    stakesBy.set(s.bettor_player_id, list);
+  }
+  const entries = [...closed.entries].sort((a, b) => nameOf(a.player_id).localeCompare(nameOf(b.player_id)));
+  return (
+    <>
+      <View style={cupStyles.card}>
+        <Text style={cupStyles.cardTitle}>Closing odds</Text>
+        <Text style={cupStyles.hint}>Pool {formatDollars(poolTotal)}</Text>
+        {odds.map((o) => (
+          <View key={o.finalist_player_id} style={cupStyles.progressRow}>
+            <Text style={cupStyles.progressName} numberOfLines={1}>{nameOf(o.finalist_player_id)}</Text>
+            <Text style={cupStyles.oddsCell}>{formatDollars(o.total_cents)}</Text>
+            <Text style={cupStyles.oddsCell}>{formatPct(o.implied_pct)}</Text>
+            <Text style={[cupStyles.oddsCell, cupStyles.bold]}>{formatOdds(o.odds_to_one)}</Text>
+          </View>
+        ))}
+      </View>
+      <View style={cupStyles.card}>
+        <Text style={cupStyles.cardTitle}>All bets</Text>
+        {entries.map((e) => (
+          <View key={e.player_id} style={cupStyles.betBlock}>
+            <View style={cupStyles.betHead}>
+              <Text style={cupStyles.finalistName}>{nameOf(e.player_id)}</Text>
+              <Text style={cupStyles.finalistMeta}>owes {formatDollars(e.owed_cents)}</Text>
+            </View>
+            <Text style={cupStyles.finalistMeta}>
+              A-Pool: {e.has_apool_pick ? e.predicted_gross : 'no pick'}
+            </Text>
+            <Text style={cupStyles.finalistMeta}>
+              {(stakesBy.get(e.player_id) ?? [])
+                .sort((a, b) => b.c - a.c)
+                .map((s) => `${nameOf(s.fid)} ${formatDollars(s.c)}`)
+                .join('  ·  ') || 'No parimutuel bets'}
+              {e.auto_placed_cents > 0 ? `  (incl. ${formatDollars(e.auto_placed_cents)} auto-placed on self)` : ''}
+            </Text>
+          </View>
+        ))}
+      </View>
+    </>
+  );
+}
+
+function Banner({ text, tone }: { text: string; tone: 'info' | 'warn' }) {
+  return (
+    <View style={[cupStyles.banner, tone === 'warn' ? cupStyles.bannerWarn : cupStyles.bannerInfo]}>
+      <Text style={[cupStyles.bannerText, tone === 'warn' && { color: '#7A4F01' }]}>{text}</Text>
+    </View>
+  );
+}
+
+export function Notice({ text }: { text: string }) {
+  return (
+    <View style={cupStyles.card}>
+      <Text style={cupStyles.cardBody}>{text}</Text>
+    </View>
+  );
+}
+
+export function ErrorCard({ text }: { text: string }) {
+  return (
+    <View style={cupStyles.errorCard}>
+      <Text style={cupStyles.errorText}>{text}</Text>
+    </View>
+  );
+}
+
+export const cupStyles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: '#F5F5F5' },
+
+  header: { backgroundColor: OLIVE, width: '100%' },
+  headerRow: {
+    height: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+  },
+  backButton: { width: 32, height: 32, justifyContent: 'center', alignItems: 'center' },
+  backArrow: { fontSize: 32, color: '#FFFFFF', fontWeight: '300', lineHeight: 36 },
+  headerTitleWrap: { flex: 1, alignItems: 'center' },
+  headerTitle: { fontSize: 17, fontWeight: '600', color: '#FFFFFF', textAlign: 'center' },
+
+  spinner: { marginVertical: 40 },
+  errorCard: { backgroundColor: '#FFEBEE', borderRadius: 10, padding: 14, margin: 12 },
+  errorText: { color: '#C62828', fontSize: 14 },
+
+  hero: { width: '100%', height: 210, backgroundColor: '#DDD' },
+  titleBlock: { paddingHorizontal: 16, paddingTop: 14 },
+  title: { fontSize: 26, fontWeight: '800', color: '#1A1A1A' },
+  subtitle: { fontSize: 15, color: '#444', marginTop: 2 },
+
+  banner: { marginHorizontal: 12, marginTop: 12, borderRadius: 10, padding: 12 },
+  bannerInfo: { backgroundColor: '#E8EEF8' },
+  bannerWarn: { backgroundColor: '#FFF4D6' },
+  bannerText: { fontSize: 14, color: '#1F3A68', fontWeight: '600' },
+
+  card: {
+    backgroundColor: '#FFF', borderRadius: 12, marginHorizontal: 12, marginTop: 12,
+    padding: 14, shadowColor: '#000', shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.06, shadowRadius: 4, elevation: 2,
+  },
+  cardTitle: { fontSize: 17, fontWeight: '700', color: '#1A1A1A', marginBottom: 4 },
+  cardBody: { fontSize: 15, color: '#1A1A1A', marginTop: 4 },
+  bold: { fontWeight: '700' },
+  hint: { fontSize: 13, color: MUTED, marginTop: 2 },
+  msg: { fontSize: 14, marginTop: 10 },
+  finalistNote: { fontSize: 13, color: '#7A4F01', backgroundColor: '#FFF4D6', borderRadius: 8, padding: 8, marginTop: 8 },
+
+  deadlineRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6 },
+  deadlineLabel: { fontSize: 12, fontWeight: '700', color: MUTED, textTransform: 'uppercase', letterSpacing: 0.4 },
+  deadlineWhen: { fontSize: 15, color: '#1A1A1A', marginTop: 1 },
+  countdown: { fontSize: 18, fontWeight: '700', color: OLIVE, fontVariant: ['tabular-nums'] },
+
+  inputRow: { flexDirection: 'row', alignItems: 'center', marginTop: 10, gap: 10 },
+  // fontSize >= 16: iOS Safari zooms the page on focus for anything smaller.
+  input: {
+    flex: 1, fontSize: 18, borderWidth: 1, borderColor: '#CCC', borderRadius: 8,
+    paddingHorizontal: 12, paddingVertical: 10, color: '#1A1A1A', backgroundColor: '#FFF',
+  },
+  btn: { backgroundColor: OLIVE, borderRadius: 8, paddingHorizontal: 16, paddingVertical: 11, alignItems: 'center', justifyContent: 'center' },
+  btnDisabled: { opacity: 0.4 },
+  btnText: { color: '#FFF', fontSize: 16, fontWeight: '700' },
+
+  finalistRow: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E5E5E5', paddingVertical: 10, marginTop: 6 },
+  finalistTop: { flexDirection: 'row', alignItems: 'center' },
+  finalistName: { fontSize: 16, fontWeight: '600', color: '#1A1A1A' },
+  finalistMeta: { fontSize: 13, color: '#555', marginTop: 2 },
+  stepperRow: { flexDirection: 'row', alignItems: 'center', marginTop: 8, gap: 10 },
+  stepBtn: { width: 40, height: 40, borderRadius: 20, borderWidth: 1, borderColor: OLIVE, alignItems: 'center', justifyContent: 'center' },
+  stepText: { fontSize: 22, color: OLIVE, fontWeight: '600', lineHeight: 24 },
+  stepValue: { minWidth: 44, textAlign: 'center', fontSize: 17, fontWeight: '700', color: '#1A1A1A', fontVariant: ['tabular-nums'] },
+  placeBtn: { marginLeft: 'auto', minWidth: 80 },
+
+  progressRow: {
+    flexDirection: 'row', alignItems: 'center', paddingVertical: 9,
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E5E5E5',
+  },
+  progressName: { flex: 1, fontSize: 15, color: '#1A1A1A' },
+  progressState: { fontSize: 14, color: MUTED, minWidth: 84, textAlign: 'right' },
+  progressDone: { color: '#2E7D32', fontWeight: '700' },
+  progressPick: { fontSize: 13, color: '#2E7D32', minWidth: 72, textAlign: 'right' },
+  oddsCell: { fontSize: 14, color: '#1A1A1A', minWidth: 56, textAlign: 'right' },
+
+  betBlock: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E5E5E5', paddingVertical: 10 },
+  betHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' },
+});

@@ -1,0 +1,325 @@
+/**
+ * Windex Cup betting (A-Pool + Cup Parimutuel) — client data layer.
+ *
+ * Schema: windex-api migrations 063–065. Every write goes through a SECURITY
+ * DEFINER RPC (cup_submit_pick, cup_place_ticket); reads are PostgREST under the
+ * caller's JWT, so RLS decides visibility: a bettor sees only their own tickets
+ * and pick until the pool closes, while the tote totals and the coarse entry
+ * progress are public to the group (and published on supabase_realtime).
+ *
+ * The pool is found by the Windex Cup GROUP and its status — never by "current
+ * season". The December final belongs to the season that ended on Nov 30, while
+ * the next season becomes date-current on Dec 1, so a current-season lookup
+ * would point at the wrong (pool-less) season exactly when betting is live.
+ */
+import { useQuery } from '@tanstack/react-query';
+
+import { useAuth } from '@/contexts/AuthContext';
+import { useGroup } from '@/contexts/GroupContext';
+import { getApiBase, getSupabaseAnonKey } from './config';
+import { ApiError, getStoredAccessToken, listGroupMembers, rpcFetch, type MemberWithPlayer } from './api';
+
+export const WINDEX_CUP_GROUP_ID = '4kKh0sk1QpSvjPE6p8VNKA';
+
+export type CupPoolStatus = 'draft' | 'open' | 'closed' | 'resolved' | 'settled';
+
+export type CupPool = {
+  id: string;
+  group_id: string;
+  season_id: string;
+  subject_player_id: string;
+  status: CupPoolStatus;
+  apool_stake_cents: number;
+  parimutuel_max_cents: number;
+  unit_cents: number;
+  min_self_stake_cents: number;
+  soft_deadline_at: string | null;
+  soft_deadline_cents: number | null;
+  closes_at: string | null;
+  opened_at: string | null;
+  closed_at: string | null;
+  created_at: string;
+};
+
+export type CupFinalist = { pool_id: string; player_id: string; is_attending: boolean };
+
+export type CupToteRow = {
+  finalist_player_id: string;
+  total_cents: number;
+  pool_total_cents: number;
+  implied_pct: number | null;
+  odds_to_one: number | null;
+};
+
+export type CupMilestone = 'not_started' | 'deadline_met' | 'complete';
+
+export type CupProgressRow = {
+  pool_id: string;
+  player_id: string;
+  milestone: CupMilestone;
+  has_apool_pick: boolean;
+};
+
+export type CupTicket = {
+  id: string;
+  finalist_player_id: string;
+  amount_cents: number;
+  is_auto: boolean;
+  correction_of: string | null;
+  created_at: string;
+};
+
+export type CupPick = { player_id: string; predicted_gross: number; is_proxy: boolean; updated_at: string };
+
+export type CupCloseStake = { bettor_player_id: string; finalist_player_id: string; amount_cents: number };
+export type CupCloseEntry = {
+  player_id: string;
+  is_finalist: boolean;
+  has_apool_pick: boolean;
+  predicted_gross: number | null;
+  parimutuel_cents: number;
+  auto_placed_cents: number;
+  owed_cents: number;
+};
+export type CupCloseOdds = {
+  finalist_player_id: string;
+  total_cents: number;
+  pool_total_cents: number;
+  implied_pct: number | null;
+  odds_to_one: number | null;
+};
+
+const POOL_COLUMNS =
+  'id,group_id,season_id,subject_player_id,status,apool_stake_cents,parimutuel_max_cents,unit_cents,' +
+  'min_self_stake_cents,soft_deadline_at,soft_deadline_cents,closes_at,opened_at,closed_at,created_at';
+
+/** GET a PostgREST path as the signed-in user. Throws ApiError on failure. */
+async function restGet<T>(path: string): Promise<T> {
+  const base = getApiBase().replace(/\/functions\/v1\/?$/, '');
+  if (!base) throw new ApiError(0, 'Supabase URL is not configured');
+  const token = await getStoredAccessToken();
+  if (!token) throw new ApiError(401, 'Sign in first');
+  const anonKey = getSupabaseAnonKey();
+  const res = await fetch(`${base}/rest/v1/${path}`, {
+    headers: { Authorization: `Bearer ${token}`, apikey: anonKey || token },
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    let msg = text;
+    try {
+      const j = JSON.parse(text) as { message?: string };
+      if (j?.message) msg = j.message;
+    } catch {
+      /* keep text */
+    }
+    throw new ApiError(res.status, msg, path);
+  }
+  return (text ? JSON.parse(text) : []) as T;
+}
+
+const eq = (v: string) => `eq.${encodeURIComponent(v)}`;
+
+/**
+ * The pool players should see: the newest pool for the Windex Cup group that is
+ * past draft. Super admins also get a draft pool (shown with a "hidden from
+ * players" banner) so the treasurer can preview it before opening.
+ */
+export async function getCupPool(includeDraft: boolean): Promise<CupPool | null> {
+  const statuses = includeDraft
+    ? 'draft,open,closed,resolved,settled'
+    : 'open,closed,resolved,settled';
+  const rows = await restGet<CupPool[]>(
+    `cup_pools?group_id=${eq(WINDEX_CUP_GROUP_ID)}&status=in.(${statuses})` +
+      `&select=${POOL_COLUMNS}&order=created_at.desc&limit=1`,
+  );
+  return rows[0] ?? null;
+}
+
+export function getCupFinalists(poolId: string): Promise<CupFinalist[]> {
+  return restGet<CupFinalist[]>(`cup_pool_finalists?pool_id=${eq(poolId)}&select=pool_id,player_id,is_attending`);
+}
+
+export async function getCupTote(poolId: string): Promise<CupToteRow[]> {
+  const rows = await rpcFetch<CupToteRow[]>('get_cup_tote', { p_pool_id: poolId });
+  // NUMERIC / BIGINT arrive as numbers or numeric strings depending on size.
+  return (rows ?? []).map((r) => ({
+    finalist_player_id: r.finalist_player_id,
+    total_cents: Number(r.total_cents),
+    pool_total_cents: Number(r.pool_total_cents),
+    implied_pct: r.implied_pct == null ? null : Number(r.implied_pct),
+    odds_to_one: r.odds_to_one == null ? null : Number(r.odds_to_one),
+  }));
+}
+
+export function getCupProgress(poolId: string): Promise<CupProgressRow[]> {
+  return restGet<CupProgressRow[]>(
+    `cup_entry_progress?pool_id=${eq(poolId)}&select=pool_id,player_id,milestone,has_apool_pick`,
+  );
+}
+
+/** Own tickets only (RLS) until close. Includes treasurer corrections (negative rows). */
+export async function getMyCupTickets(poolId: string, playerId: string): Promise<CupTicket[]> {
+  const rows = await restGet<CupTicket[]>(
+    `cup_tickets?pool_id=${eq(poolId)}&bettor_player_id=${eq(playerId)}` +
+      `&select=id,finalist_player_id,amount_cents,is_auto,correction_of,created_at&order=created_at.asc`,
+  );
+  return rows.map((t) => ({ ...t, amount_cents: Number(t.amount_cents) }));
+}
+
+export async function getMyCupPick(poolId: string, playerId: string): Promise<CupPick | null> {
+  const rows = await restGet<CupPick[]>(
+    `cup_apool_picks?pool_id=${eq(poolId)}&player_id=${eq(playerId)}&select=player_id,predicted_gross,is_proxy,updated_at`,
+  );
+  return rows[0] ?? null;
+}
+
+export type CupClosedData = { stakes: CupCloseStake[]; entries: CupCloseEntry[]; odds: CupCloseOdds[] };
+
+/** The closing snapshot (written only by cup_close_pool; readable by the group). */
+export async function getCupClosedData(poolId: string): Promise<CupClosedData> {
+  const [stakes, entries, odds] = await Promise.all([
+    restGet<CupCloseStake[]>(`cup_close_stakes?pool_id=${eq(poolId)}&select=bettor_player_id,finalist_player_id,amount_cents`),
+    restGet<CupCloseEntry[]>(
+      `cup_close_entries?pool_id=${eq(poolId)}` +
+        `&select=player_id,is_finalist,has_apool_pick,predicted_gross,parimutuel_cents,auto_placed_cents,owed_cents`,
+    ),
+    restGet<CupCloseOdds[]>(
+      `cup_close_odds?pool_id=${eq(poolId)}&select=finalist_player_id,total_cents,pool_total_cents,implied_pct,odds_to_one`,
+    ),
+  ]);
+  const n = (v: unknown) => (v == null ? null : Number(v));
+  return {
+    stakes: stakes.map((s) => ({ ...s, amount_cents: Number(s.amount_cents) })),
+    entries: entries.map((e) => ({
+      ...e,
+      parimutuel_cents: Number(e.parimutuel_cents),
+      auto_placed_cents: Number(e.auto_placed_cents),
+      owed_cents: Number(e.owed_cents),
+    })),
+    odds: odds.map((o) => ({
+      finalist_player_id: o.finalist_player_id,
+      total_cents: Number(o.total_cents),
+      pool_total_cents: Number(o.pool_total_cents),
+      implied_pct: n(o.implied_pct),
+      odds_to_one: n(o.odds_to_one),
+    })),
+  };
+}
+
+export function submitCupPick(poolId: string, playerId: string, gross: number): Promise<void> {
+  return rpcFetch<void>('cup_submit_pick', {
+    p_pool_id: poolId,
+    p_player_id: playerId,
+    p_predicted_gross: gross,
+  });
+}
+
+export function placeCupTicket(poolId: string, playerId: string, finalistId: string, amountCents: number): Promise<string> {
+  return rpcFetch<string>('cup_place_ticket', {
+    p_pool_id: poolId,
+    p_player_id: playerId,
+    p_finalist_player_id: finalistId,
+    p_amount_cents: amountCents,
+  });
+}
+
+/** Current Windex Cup members: active membership and not retired (the same rule cup_entries_guard enforces). */
+export function currentCupMembers(members: MemberWithPlayer[]): MemberWithPlayer[] {
+  return members.filter((m) => m.is_active === 1 && m.player.retired_at == null);
+}
+
+export type CupAccess = {
+  loading: boolean;
+  /** May open the cup screen: a current Windex Cup member, or a super admin. */
+  canView: boolean;
+  /** The caller's own players row in the Windex Cup group (null = cannot bet). */
+  myPlayerId: string | null;
+  members: MemberWithPlayer[];
+};
+
+/**
+ * Drawer gate + bettor identity. One members read, cached for five minutes, so
+ * opening the drawer repeatedly does not refetch.
+ */
+export function useCupAccess(): CupAccess {
+  const { signedIn, userId } = useAuth();
+  const { isSuperAdmin, myPlayerIds } = useGroup();
+  const q = useQuery({
+    queryKey: ['cupMembers', userId],
+    queryFn: () => listGroupMembers(WINDEX_CUP_GROUP_ID),
+    enabled: signedIn && !!userId,
+    staleTime: 5 * 60 * 1000,
+  });
+  const members = currentCupMembers(q.data ?? []);
+  const mine = members.find((m) => myPlayerIds.includes(m.player_id)) ?? null;
+  return {
+    loading: q.isLoading,
+    canView: isSuperAdmin || mine !== null,
+    myPlayerId: mine?.player_id ?? null,
+    members,
+  };
+}
+
+/** Database RAISE text → a plain sentence for the bettor. Unknown errors pass through verbatim. */
+export function friendlyCupError(e: unknown, pool?: CupPool | null): string {
+  const raw = e instanceof Error ? e.message : String(e);
+  const dollars = (c: number | undefined) => (c == null ? '' : `$${Math.round(c / 100)}`);
+  if (/exceeds the .* parimutuel maximum/i.test(raw)) {
+    return `That would take you over the ${dollars(pool?.parimutuel_max_cents) || 'parimutuel'} limit.`;
+  }
+  if (/a finalist may stake at most/i.test(raw)) {
+    const others = pool ? pool.parimutuel_max_cents - pool.min_self_stake_cents : undefined;
+    return `As a finalist you must keep at least ${dollars(pool?.min_self_stake_cents) || 'the minimum'} on yourself, so at most ${dollars(others) || 'the rest'} can go on other finalists.`;
+  }
+  if (/is not open|closed at/i.test(raw)) return 'Betting is closed for this pool.';
+  if (/is not a current member|is not you/i.test(raw)) return 'You are not eligible to bet in this pool.';
+  if (/treasurer cannot bet/i.test(raw)) return 'The treasurer cannot bet or pick in a pool that has been closed and reopened.';
+  if (/predicted_gross|cup_apool_picks_predicted_gross_check/i.test(raw)) return 'Enter a whole-stroke gross between 1 and 300.';
+  if (/is not a multiple of/i.test(raw)) return 'Bets go in whole-dollar amounts.';
+  if (/has no A-Pool/i.test(raw)) return 'This pool has no A-Pool.';
+  if (/Sign in first/i.test(raw)) return 'Your session ended. Sign in again.';
+  return raw;
+}
+
+export function formatDollars(cents: number): string {
+  const d = cents / 100;
+  return Number.isInteger(d) ? `$${d}` : `$${d.toFixed(2)}`;
+}
+
+/** "3.5–1"; "—" when unbacked. Odds are (pool − total) / total. */
+export function formatOdds(oddsToOne: number | null): string {
+  if (oddsToOne == null) return '—';
+  const r = Math.round(oddsToOne * 10) / 10;
+  return `${Number.isInteger(r) ? r.toFixed(0) : r.toFixed(1)}–1`;
+}
+
+export function formatPct(pct: number | null): string {
+  if (pct == null) return '—';
+  return `${Math.round(pct)}%`;
+}
+
+/** "2d 4h", "3h 12m", "4m 09s"; null when the moment has passed. */
+export function formatCountdown(targetIso: string | null, nowMs: number): string | null {
+  if (!targetIso) return null;
+  const ms = new Date(targetIso).getTime() - nowMs;
+  if (!(ms > 0)) return null;
+  const s = Math.floor(ms / 1000);
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m ${String(sec).padStart(2, '0')}s`;
+}
+
+export function formatWhen(iso: string | null): string {
+  if (!iso) return '';
+  return new Date(iso).toLocaleString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}

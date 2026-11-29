@@ -419,6 +419,8 @@ export async function rpcFetch<T>(fn: string, args: Record<string, unknown> = {}
     if (res.status === 401 && onUnauthorized) onUnauthorized();
     throw new ApiError(res.status, msg, path);
   }
+  // RETURNS VOID functions (e.g. cup_submit_pick) come back with an empty body.
+  if (!text) return undefined as T;
   return JSON.parse(text) as T;
 }
 
