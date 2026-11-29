@@ -191,11 +191,49 @@ async function restWrite(method: 'PATCH' | 'POST' | 'DELETE', path: string, body
   if (rows.length !== expectRows) throw new ApiError(403, 'Save had no effect (are you signed in as the treasurer?).');
 }
 
-export type CupPoolPatch = Partial<Pick<CupPool, 'soft_deadline_at' | 'soft_deadline_cents' | 'closes_at' | 'subject_gross_override'>>;
+export type CupPoolPatch = Partial<
+  Pick<CupPool, 'soft_deadline_at' | 'soft_deadline_cents' | 'closes_at' | 'subject_gross_override' | 'banner_image_url'>
+>;
 
 /** cup_pools PATCH (RLS: super admin). The guard trigger freezes stakes / soft-deadline amount once open. */
 export function patchCupPool(poolId: string, patch: CupPoolPatch): Promise<void> {
   return restWrite('PATCH', `cup_pools?id=${eq(poolId)}&select=id`, patch, 1);
+}
+
+/**
+ * Upload the Cup Betting banner to group-images/cup-banners/{season_id}.jpg
+ * (overwrites; Storage policy: super admin) and point cup_pools.banner_image_url
+ * at it. The ?v= stamp makes a replaced photo show at once despite caching.
+ */
+export async function uploadCupBanner(pool: CupPool, jpeg: Blob): Promise<void> {
+  const base = getApiBase().replace(/\/functions\/v1\/?$/, '');
+  const token = await getStoredAccessToken();
+  if (!token) throw new ApiError(401, 'Sign in first');
+  const path = `cup-banners/${encodeURIComponent(pool.season_id)}.jpg`;
+  const res = await fetch(`${base}/storage/v1/object/group-images/${path}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      apikey: getSupabaseAnonKey() || token,
+      'Content-Type': 'image/jpeg',
+      'x-upsert': 'true',
+    },
+    body: jpeg,
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    let msg = text || `HTTP ${res.status}`;
+    try {
+      const j = JSON.parse(text) as { message?: string; error?: string };
+      msg = j.message || j.error || msg;
+    } catch {
+      /* keep text */
+    }
+    throw new ApiError(res.status, `Banner upload failed: ${msg}`);
+  }
+  await patchCupPool(pool.id, {
+    banner_image_url: `${base}/storage/v1/object/public/group-images/${path}?v=${Date.now()}`,
+  });
 }
 
 /** cup_pools.subject_gross_override (frozen by the guard once resolved). */

@@ -38,6 +38,8 @@ export type CupPool = {
   closes_at: string | null;
   subject_gross_override: number | null;
   times_closed: number;
+  /** Migration 068: Cup Betting banner image (public URL); NULL = prior champion's photo. */
+  banner_image_url: string | null;
   opened_at: string | null;
   closed_at: string | null;
   created_at: string;
@@ -120,7 +122,7 @@ export type CupCloseOdds = {
 const POOL_COLUMNS =
   'id,group_id,season_id,subject_player_id,status,apool_stake_cents,parimutuel_max_cents,unit_cents,' +
   'min_self_stake_cents,soft_deadline_at,soft_deadline_cents,closes_at,subject_gross_override,times_closed,' +
-  'opened_at,closed_at,created_at';
+  'banner_image_url,opened_at,closed_at,created_at';
 
 /** GET a PostgREST path as the signed-in user. Throws ApiError on failure. */
 export async function restGet<T>(path: string): Promise<T> {
@@ -168,6 +170,41 @@ export function getCupFinalists(poolId: string): Promise<CupFinalist[]> {
   return restGet<CupFinalist[]>(
     `cup_pool_finalists?pool_id=${eq(poolId)}&select=pool_id,player_id,is_attending,scratched_at`,
   );
+}
+
+export type CupBannerInfo = { imageUrl: string | null; caption: string | null };
+
+/**
+ * Banner at the top of Cup Betting. Image: the pool's banner_image_url, else the
+ * prior season's Windex Cup champion's players.photo_url (the season before the
+ * pool's season, same group), else none. Caption: "{prior season year} Cup
+ * Champion — {full_name}" (the season year is its end_date year). Never throws:
+ * a failed lookup just means no fallback/caption.
+ */
+export async function getCupBanner(pool: CupPool): Promise<CupBannerInfo> {
+  let caption: string | null = null;
+  let champPhoto: string | null = null;
+  try {
+    const [season] = await restGet<{ start_date: string }[]>(`seasons?id=${eq(pool.season_id)}&select=start_date`);
+    if (season?.start_date) {
+      const [prior] = await restGet<{ end_date: string; cup_champion_player_id: string | null }[]>(
+        `seasons?group_id=${eq(pool.group_id)}&start_date=lt.${encodeURIComponent(season.start_date)}` +
+          '&order=start_date.desc&limit=1&select=end_date,cup_champion_player_id',
+      );
+      if (prior?.cup_champion_player_id) {
+        const [p] = await restGet<{ full_name: string | null; display_name: string; photo_url: string | null }[]>(
+          `players?id=${eq(prior.cup_champion_player_id)}&select=full_name,display_name,photo_url`,
+        );
+        if (p) {
+          champPhoto = p.photo_url || null;
+          caption = `${prior.end_date.slice(0, 4)} Cup Champion — ${(p.full_name || p.display_name).trim()}`;
+        }
+      }
+    }
+  } catch {
+    /* the banner never blocks the page */
+  }
+  return { imageUrl: pool.banner_image_url || champPhoto, caption };
 }
 
 /** True when the A-Pool subject was scratched: the A-Pool is void and every pick refunded. */

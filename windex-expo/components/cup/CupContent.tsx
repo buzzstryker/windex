@@ -7,19 +7,31 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { CupBanner } from '@/components/cup/CupBanner';
 import { OLIVE, PoolView, type PoolViewProps } from '@/components/cup/CupPoolView';
 import { TreasurerView, type TreasurerViewProps } from '@/components/cup/TreasurerView';
+import type { CupBannerInfo } from '@/lib/cup';
 
-export function CupContent({ isSuperAdmin, poolView, treasurer, initialMode = 'bet' }: {
+export function CupContent({ isSuperAdmin, poolView, treasurer, banner = null, initialMode = 'bet' }: {
   isSuperAdmin: boolean;
+  /** Champion banner, shown at the very top in every view and state. */
+  banner?: CupBannerInfo | null;
   poolView: PoolViewProps;
   treasurer: TreasurerViewProps;
   initialMode?: 'bet' | 'treasurer';
 }) {
   const [mode, setMode] = useState<'bet' | 'treasurer'>(initialMode);
-  if (!isSuperAdmin) return <PoolView {...poolView} />;
+  if (!isSuperAdmin) {
+    return (
+      <>
+        <CupBanner banner={banner} />
+        <PoolView {...poolView} />
+      </>
+    );
+  }
   return (
     <>
+      <CupBanner banner={banner} />
       <View style={styles.segment}>
         {(['bet', 'treasurer'] as const).map((m) => (
           <Pressable key={m} style={[styles.segBtn, mode === m && styles.segBtnOn]} onPress={() => setMode(m)}>
