@@ -144,11 +144,12 @@ export async function listFinalists(poolId: string): Promise<CupFinalist[]> {
   return parse<CupFinalist[]>(res);
 }
 
+/** "Attending" ticked: a finalist row that is always is_attending = true (one checkbox in the UI). */
 export async function addFinalist(poolId: string, playerId: string): Promise<void> {
   const res = await fetch(rest('cup_pool_finalists'), {
     method: 'POST',
     headers: writeHeaders({ Prefer: 'return=minimal' }),
-    body: JSON.stringify({ pool_id: poolId, player_id: playerId }),
+    body: JSON.stringify({ pool_id: poolId, player_id: playerId, is_attending: true }),
   });
   await parse<void>(res);
 }
@@ -160,16 +161,6 @@ export async function removeFinalist(poolId: string, playerId: string): Promise<
   });
   const rows = await parse<unknown[]>(res);
   if (rows?.length !== 1) throw new Error('Remove had no effect.');
-}
-
-export async function setFinalistAttending(poolId: string, playerId: string, attending: boolean): Promise<void> {
-  const res = await fetch(rest(`cup_pool_finalists?pool_id=${eq(poolId)}&player_id=${eq(playerId)}`), {
-    method: 'PATCH',
-    headers: writeHeaders({ Prefer: 'return=representation' }),
-    body: JSON.stringify({ is_attending: attending }),
-  });
-  const rows = await parse<unknown[]>(res);
-  if (rows?.length !== 1) throw new Error('Attendance change had no effect.');
 }
 
 export async function openCupPool(poolId: string): Promise<void> {

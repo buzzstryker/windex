@@ -27,7 +27,6 @@ import {
   listFinalists,
   openCupPool,
   removeFinalist,
-  setFinalistAttending,
   updateCupPool,
   type CupFinalist,
   type CupMember,
@@ -399,7 +398,7 @@ function StatusCard({ pool, subjectName, finalistCount, onOpened, onDeleted }: {
           <button type="button" className="btn btn-secondary cup-btn" onClick={() => { setErr(null); setConfirm('delete'); }}>
             Delete draft
           </button>
-          {finalistCount === 0 && <p className="cup-hint">Add finalists before opening.</p>}
+          {finalistCount === 0 && <p className="cup-hint">Mark who is attending before opening.</p>}
         </div>
       )}
 
@@ -415,11 +414,11 @@ function StatusCard({ pool, subjectName, finalistCount, onOpened, onDeleted }: {
       >
         {confirm === 'open' ? (
           <p>
-            Players see the pool immediately. Stakes, the finalist list and the soft-deadline amount freeze once it opens;
-            deadlines and attendance stay editable until close. Bell: {fmtWhen(pool.closes_at)}.
+            Players see the pool immediately. Stakes, who is attending and the soft-deadline amount freeze once it opens;
+            the deadlines stay editable until close. Bell: {fmtWhen(pool.closes_at)}.
           </p>
         ) : (
-          <p>Removes the draft and its finalists. Nothing has been bet on a draft.</p>
+          <p>Removes the draft and its attending list. Nothing has been bet on a draft.</p>
         )}
       </ConfirmModal>
     </div>
@@ -510,14 +509,17 @@ function FinalistsCard({ pool, members, finalists, nameOf, onChanged }: {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const isDraft = pool.status === 'draft';
-  const attendanceEditable = isDraft || pool.status === 'open';
-  const byId = new Map(finalists.map((f) => [f.player_id, f]));
+  const attending = new Set(finalists.map((f) => f.player_id));
 
-  const act = async (id: string, fn: () => Promise<void>) => {
+  // One checkbox per member. Ticked = a cup_pool_finalists row with
+  // is_attending = true; unticked = no row. Draft only (the guard trigger
+  // fixes the finalist set once the pool opens).
+  const toggle = async (id: string) => {
     setErr(null);
     setBusyId(id);
     try {
-      await fn();
+      if (attending.has(id)) await removeFinalist(pool.id, id);
+      else await addFinalist(pool.id, id);
       await onChanged();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -526,55 +528,37 @@ function FinalistsCard({ pool, members, finalists, nameOf, onChanged }: {
     }
   };
 
-  // Draft: every current member is a candidate. Later: just the fixed finalists.
   const rows: string[] = isDraft
     ? Array.from(new Set([...members.map((m) => m.player_id), ...finalists.map((f) => f.player_id)]))
     : finalists.map((f) => f.player_id).sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
 
   return (
     <div className="card">
-      <h2>Finalists ({finalists.length})</h2>
+      <h2>Attending ({finalists.length})</h2>
       <p className="cup-hint">
-        {isDraft
-          ? 'Tick the finalists, then mark who is attending. The list is fixed once betting opens.'
-          : attendanceEditable
-            ? 'The finalist list is fixed. Attendance can change until close.'
-            : 'Frozen after close.'}
+        Playing in the final.{' '}
+        {isDraft ? 'Fixed once betting opens.' : 'Fixed — betting has opened.'}
       </p>
       {err && <div className="cup-error-text">{err}</div>}
       <ul className="cup-list">
-        {rows.map((id) => {
-          const f = byId.get(id);
-          const busy = busyId === id;
-          return (
-            <li key={id} className="cup-list-row">
-              {isDraft ? (
-                <label className="cup-check">
-                  <input
-                    type="checkbox"
-                    checked={!!f}
-                    disabled={busy}
-                    onChange={() => act(id, () => (f ? removeFinalist(pool.id, id) : addFinalist(pool.id, id)))}
-                  />
-                  <span>{nameOf(id)}</span>
-                </label>
-              ) : (
-                <span className="cup-name">{nameOf(id)}</span>
-              )}
-              {f && (
-                <label className="cup-check cup-attend">
-                  <input
-                    type="checkbox"
-                    checked={f.is_attending}
-                    disabled={busy || !attendanceEditable}
-                    onChange={() => act(id, () => setFinalistAttending(pool.id, id, !f.is_attending))}
-                  />
-                  <span>Attending</span>
-                </label>
-              )}
-            </li>
-          );
-        })}
+        {rows.map((id) => (
+          <li key={id} className="cup-list-row">
+            <span className="cup-name">{nameOf(id)}</span>
+            {isDraft ? (
+              <label className="cup-check cup-attend">
+                <input
+                  type="checkbox"
+                  checked={attending.has(id)}
+                  disabled={busyId !== null}
+                  onChange={() => toggle(id)}
+                />
+                <span>Attending</span>
+              </label>
+            ) : (
+              <span className="cup-done">Attending</span>
+            )}
+          </li>
+        ))}
       </ul>
     </div>
   );
