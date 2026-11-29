@@ -34,6 +34,13 @@ windex-api/
 - Migrations: clear names; RLS in dedicated migration or with schema.
 - **Exception — Windex Cup betting payout logic lives in SQL by design** (migrations 063–065: `_cup_close_core`, `_cup_compute_payouts`, `_cup_resolve_core`). Auto-placement, the closing snapshot and payout resolution must each run in one database transaction with the guard triggers and zero-sum checks, so they are SECURITY DEFINER plpgsql functions rather than `src/services` code. Same precedent as 047 / 050 / 060. Tests: `tests/cup_pool/run.sh`.
 
+## Supabase CLI
+
+- The CLI is pinned as an exact devDependency in `package.json` (`supabase` 3.4.0). Run `npm install`, then always use `npx supabase …` from this folder, never a global `supabase`, whose version drifts.
+- v3 targets the **local** stack by default. `db push`, `migration list` and the other db commands need `--remote` to reach production (`--linked` is deprecated).
+- After any CLI version bump, run `npx supabase config validate` before relying on the CLI.
+- **NEVER run `supabase config push` without first reviewing `npx supabase config diff`.** `config.toml` feeds production auth settings and email templates through `config push`, and `[functions.*] verify_jwt` through `functions deploy`.
+
 ## References
 
 - Schema and API: **docs/** in this folder; product docs and data model in the parent Windex directory (../*.md).
