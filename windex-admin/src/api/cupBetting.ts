@@ -73,6 +73,26 @@ function readHeaders(): Record<string, string> {
   };
 }
 
+/**
+ * Players never see the word "finalist" — the database's term. Rewrites RAISE
+ * text from the cup RPCs/guards into the UI's word, "attending".
+ */
+export function cupTerms(raw: string): string {
+  return raw
+    .replace(/\bcup_(?:pool_finalists|scratch_finalist): /g, '')
+    .replace(/\badd finalists first\b/i, 'tick who is attending first')
+    .replace(/a finalist is scratched only through cup_scratch_finalist/i, 'use Scratch to take out an attending player')
+    .replace(/finalists can only be added\/removed while the pool is draft/i, 'the attending list can only change while the pool is a draft')
+    .replace(/only is_attending may change/i, 'only attendance may change')
+    .replace(/is not a finalist in this pool/i, 'is not attending this pool')
+    .replace(/finalist-bettor\(s\)/gi, 'attending bettor(s)')
+    .replace(/\bnon-finalists\b/gi, 'players not attending')
+    .replace(/\bscratched finalist\b/gi, 'scratched player')
+    .replace(/\ba finalist\b/gi, 'an attending player')
+    .replace(/\bfinalists\b/gi, 'attending players')
+    .replace(/\bfinalist\b/gi, 'attending player');
+}
+
 async function parse<T>(res: Response): Promise<T> {
   const text = await res.text();
   if (!res.ok) {
@@ -83,7 +103,7 @@ async function parse<T>(res: Response): Promise<T> {
     } catch {
       /* keep raw text */
     }
-    throw new Error(msg);
+    throw new Error(cupTerms(msg));
   }
   return (text ? JSON.parse(text) : undefined) as T;
 }

@@ -264,7 +264,7 @@ function ParimutuelCard({
       )}
       {iAmFinalist && (
         <Text style={cupStyles.finalistNote}>
-          You&apos;re a finalist: ≥{formatDollars(pool.min_self_stake_cents)} on yourself — any unplaced balance goes on you at close.
+          You&apos;re attending: at least {formatDollars(pool.min_self_stake_cents)} on yourself — any unplaced balance goes on you at close.
         </Text>
       )}
 
@@ -438,7 +438,7 @@ function ResolvedSummary({ pool, finalists, results, myPayout, myPlayerId, nameO
       <View style={cupStyles.card}>
         <Text style={cupStyles.cardTitle}>Cup winner</Text>
         {results.cup_winners.length === 0 ? (
-          <Text style={cupStyles.cardBody}>No finishing order was recorded for the finalists.</Text>
+          <Text style={cupStyles.cardBody}>No finishing order was recorded for the attending players.</Text>
         ) : (
           results.cup_winners.map((w) => (
             <Text key={w.player_id} style={cupStyles.cardBody}>

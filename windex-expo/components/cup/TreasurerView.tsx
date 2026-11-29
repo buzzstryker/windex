@@ -22,6 +22,7 @@ import {
 
 import { OLIVE, cupStyles } from '@/components/cup/CupPoolView';
 import {
+  cupTerms,
   type CupClosedData,
   type CupFinalist,
   type CupPool,
@@ -70,7 +71,7 @@ import {
 const RED = '#C62828';
 const GREEN = '#2E7D32';
 const MUTED = '#8E8E93';
-const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const errText = (e: unknown) => cupTerms(e instanceof Error ? e.message : String(e));
 const when = (iso: string) =>
   new Date(iso).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
@@ -489,7 +490,7 @@ function MonitorTab(p: TabProps) {
       {pool.status === 'open' && <CorrectionsCard {...p} onDone={async (m) => { setTick((t) => t + 1); await done(m); }} />}
 
       {canScratch && (
-        <Card title="Scratch" hint="Only for a finalist who will not play. Someone who tees off and withdraws is NOT scratched.">
+        <Card title="Scratch" hint="Only for an attending player who will not play. Someone who tees off and withdraws is NOT scratched.">
           {active.map((f) => {
             const name = nameOf(f.player_id);
             const isSubject = f.player_id === pool.subject_player_id;
@@ -499,7 +500,7 @@ function MonitorTab(p: TabProps) {
                 <Btn small tone="danger" label="Scratch" onPress={() => ask({
                   title: `Scratch ${name}?`,
                   body:
-                    `Every bet on ${name} is refunded and they stop being a finalist. Their own bets on others and their ATrain Pool pick stand.` +
+                    `Every bet on ${name} is refunded and they are no longer attending. Their own bets on others and their ATrain Pool pick stand.` +
                     (pool.status === 'closed' ? ' The pool is closed: this reopens, scratches and re-closes in one step; bettors stay locked out.' : '') +
                     (isSubject ? ` ${name} is the ATrain Pool subject — the ATrain Pool becomes void and every pick is refunded.` : '') +
                     ' This cannot be undone.',
@@ -632,7 +633,7 @@ function CloseTab({ pool, nameOf, done }: TabProps) {
       const w = await getCupCloseWarnings(pool.id);
       ask({
         title: 'Close betting now?',
-        body: 'Freezes the odds and puts each entered finalist’s unplaced balance on themselves. Close is not blocked by warnings.',
+        body: 'Freezes the odds and puts each entered attending player’s unplaced balance on themselves. Close is not blocked by warnings.',
         confirmLabel: 'Close betting',
         destructive: true,
         extra: (
