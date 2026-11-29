@@ -106,6 +106,15 @@ export function CupBetting() {
     (id: string) => members.find((m) => m.player_id === id)?.display_name ?? labels.get(id)?.display_name ?? id,
     [members, labels],
   );
+  /** "ATrain (Alan Miller)" — the subject is named in full so there is no doubt whose gross it is. */
+  const fullLabel = useCallback(
+    (id: string) => {
+      const p = members.find((m) => m.player_id === id) ?? labels.get(id);
+      if (!p) return id;
+      return p.full_name && p.full_name !== p.display_name ? `${p.display_name} (${p.full_name})` : p.display_name;
+    },
+    [members, labels],
+  );
 
   const loadBase = useCallback(async () => {
     setError(null);
@@ -123,6 +132,8 @@ export function CupBetting() {
       setFinalists([]);
       setTote([]);
       setProgress([]);
+      // The create card names the default subject even when they aren't a current member.
+      setLabels(await getPlayerLabels([DEFAULT_SUBJECT_PLAYER_ID]));
       return;
     }
     const [f, t, pr] = await Promise.all([
@@ -203,7 +214,7 @@ export function CupBetting() {
             const p = pools.find((x) => x.season_id === s.id);
             return (
               <option key={s.id} value={s.id}>
-                {seasonLabel(s)} ({s.start_date} → {s.end_date}){p ? ` · pool ${p.status}` : ''}
+                {seasonLabel(s)} · ends {s.end_date}{p ? ` · ${p.status}` : ''}
               </option>
             );
           })}
@@ -216,7 +227,7 @@ export function CupBetting() {
       {season && !pool && (
         <CreatePoolCard
           season={season}
-          subjectName={labels.get(DEFAULT_SUBJECT_PLAYER_ID)?.display_name ?? nameOf(DEFAULT_SUBJECT_PLAYER_ID)}
+          subjectName={fullLabel(DEFAULT_SUBJECT_PLAYER_ID)}
           onCreated={async (p) => {
             flash(`Draft pool created for ${seasonLabel(season)}`);
             setPools((cur) => [p, ...cur]);
@@ -228,7 +239,7 @@ export function CupBetting() {
         <>
           <StatusCard
             pool={pool}
-            subjectName={nameOf(pool.subject_player_id)}
+            subjectName={fullLabel(pool.subject_player_id)}
             finalistCount={finalists.length}
             onOpened={async () => {
               flash('Pool is open — players can bet now');
