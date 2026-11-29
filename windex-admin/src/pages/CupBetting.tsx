@@ -1,9 +1,10 @@
 /**
  * /cup-betting — treasurer console for the Windex Cup betting pool (super admin only).
  *
- * Release 1 scope: create a draft pool for a chosen Windex Cup season, pick
- * finalists + attendance, set soft deadline / bell, open it, and watch the
- * read-only tote + entry progress. Close / resolve live elsewhere (later).
+ * Release 1: create a draft pool for a chosen Windex Cup season, mark who is
+ * attending, set soft deadline / bell, open it, watch the tote + entry progress.
+ * Release 2 (CupTreasurer.tsx): live monitor + corrections, scratch, close /
+ * reopen, results + resolve, settlement.
  *
  * Laid out for a phone: single column, 16px inputs (no iOS focus zoom), big
  * tap targets. Times are entered and shown in the device's local time zone.
@@ -19,6 +20,7 @@ import {
   addFinalist,
   createCupPool,
   deleteDraftCupPool,
+  getMyPlayerIds,
   getCupProgress,
   getCupTote,
   getPlayerLabels,
@@ -36,6 +38,7 @@ import {
 } from '../api/cupBetting';
 import type { Season } from '../types';
 import { seasonLabel } from '../types';
+import { CloseCard, MonitorCard, ResultsCard, ScratchButton, SettlementCard } from './CupTreasurer';
 
 const dollars = (c: number | null | undefined) => (c == null ? '—' : `$${(c / 100).toFixed(c % 100 ? 2 : 0)}`);
 const odds = (o: number | null) => (o == null ? '—' : `${Math.round(o * 10) / 10}–1`);
@@ -89,6 +92,7 @@ export function CupBetting() {
   const [seasonId, setSeasonId] = useState<string | null>(null);
   const [members, setMembers] = useState<CupMember[]>([]);
   const [labels, setLabels] = useState<Map<string, CupMember>>(new Map());
+  const [myIds, setMyIds] = useState<string[]>([]);
 
   const [finalists, setFinalists] = useState<CupFinalist[]>([]);
   const [tote, setTote] = useState<CupToteRow[]>([]);
@@ -117,11 +121,17 @@ export function CupBetting() {
 
   const loadBase = useCallback(async () => {
     setError(null);
-    const [s, p, m] = await Promise.all([listSeasons(WINDEX_CUP_GROUP_ID), listCupPools(), listCurrentCupMembers()]);
+    const [s, p, m, mine] = await Promise.all([
+      listSeasons(WINDEX_CUP_GROUP_ID),
+      listCupPools(),
+      listCurrentCupMembers(),
+      getMyPlayerIds(),
+    ]);
     const sorted = [...s].sort((a, b) => b.start_date.localeCompare(a.start_date));
     setSeasons(sorted);
     setPools(p);
     setMembers(m);
+    setMyIds(mine);
     setSeasonId((cur) => cur ?? defaultSeasonId(sorted, p));
     return p;
   }, []);
@@ -182,6 +192,11 @@ export function CupBetting() {
     }
   };
 
+  const changed = async (msg: string) => {
+    flash(msg);
+    await reload();
+  };
+
   if (isSuperAdmin === null || loading) return <LoadingSpinner />;
   if (!isSuperAdmin) {
     return (
@@ -197,7 +212,7 @@ export function CupBetting() {
     <div className="cup-page">
       <div className="page-header">
         <h1>Cup Betting</h1>
-        <p>Windex Cup · A-Pool + Cup Parimutuel</p>
+        <p>Windex Cup · ATrain Pool + Cup Parimutuel</p>
       </div>
       {error && <div className="card cup-error">{error}</div>}
 
@@ -249,22 +264,47 @@ export function CupBetting() {
               setPools((cur) => cur.filter((x) => x.id !== pool.id));
             }}
           />
-          <SettingsCard
-            pool={pool}
-            onSaved={(p) => {
-              flash('Saved');
-              setPools((cur) => cur.map((x) => (x.id === p.id ? p : x)));
-            }}
-          />
+          {(pool.status === 'closed' || pool.status === 'resolved' || pool.status === 'settled') && (
+            <ResultsCard
+              pool={pool}
+              finalists={finalists}
+              subjectName={fullLabel(pool.subject_player_id)}
+              nameOf={nameOf}
+              onPoolSaved={(p) => {
+                flash('Gross saved');
+                setPools((cur) => cur.map((x) => (x.id === p.id ? p : x)));
+              }}
+              onChanged={changed}
+            />
+          )}
+          {(pool.status === 'resolved' || pool.status === 'settled') && (
+            <SettlementCard pool={pool} myIds={myIds} nameOf={nameOf} onChanged={changed} />
+          )}
+          {(pool.status === 'open' || pool.status === 'closed') && (
+            <CloseCard pool={pool} nameOf={nameOf} onChanged={changed} />
+          )}
+          {(pool.status === 'draft' || pool.status === 'open') && (
+            <SettingsCard
+              pool={pool}
+              onSaved={(p) => {
+                flash('Saved');
+                setPools((cur) => cur.map((x) => (x.id === p.id ? p : x)));
+              }}
+            />
+          )}
           <FinalistsCard
             pool={pool}
             members={members}
             finalists={finalists}
             nameOf={nameOf}
             onChanged={() => loadPoolDetail(pool)}
+            onScratched={changed}
           />
           {pool.status !== 'draft' && (
             <ToteCard tote={tote} progress={progress} members={members} pool={pool} nameOf={nameOf} onRefresh={reload} />
+          )}
+          {pool.status !== 'draft' && (
+            <MonitorCard pool={pool} progress={progress} myIds={myIds} nameOf={nameOf} onChanged={changed} />
           )}
         </>
       )}
@@ -315,11 +355,11 @@ function CreatePoolCard({ season, subjectName, onCreated }: {
     <div className="card">
       <h2>Create pool · {seasonLabel(season)}</h2>
       <p className="cup-hint">
-        Starts as a draft, hidden from players. Stakes use the schema defaults: A-Pool $10, parimutuel up to $50 in $1
+        Starts as a draft, hidden from players. Stakes use the schema defaults: ATrain Pool $10, parimutuel up to $50 in $1
         units, finalists keep ≥ $10 on themselves, winner takes all.
       </p>
       <div className="cup-field">
-        <span className="cup-label">A-Pool subject</span>
+        <span className="cup-label">ATrain Pool subject</span>
         <div>{subjectName}</div>
       </div>
       <div className="cup-field">
@@ -381,7 +421,7 @@ function StatusCard({ pool, subjectName, finalistCount, onOpened, onDeleted }: {
         <span className="badge" style={{ background: st.bg, color: st.fg, fontSize: 14 }}>{pool.status.toUpperCase()}</span>
       </div>
       <div className="cup-kv"><span>Subject</span><span>{subjectName}</span></div>
-      <div className="cup-kv"><span>Stakes</span><span>A-Pool {dollars(pool.apool_stake_cents)} · max {dollars(pool.parimutuel_max_cents)} · self ≥ {dollars(pool.min_self_stake_cents)}</span></div>
+      <div className="cup-kv"><span>Stakes</span><span>ATrain Pool {dollars(pool.apool_stake_cents)} · max {dollars(pool.parimutuel_max_cents)} · self ≥ {dollars(pool.min_self_stake_cents)}</span></div>
       <div className="cup-kv"><span>Opened</span><span>{fmtWhen(pool.opened_at)}</span></div>
       {pool.closed_at && <div className="cup-kv"><span>Closed</span><span>{fmtWhen(pool.closed_at)}</span></div>}
 
@@ -499,12 +539,13 @@ function SettingsCard({ pool, onSaved }: { pool: CupPool; onSaved: (p: CupPool) 
   );
 }
 
-function FinalistsCard({ pool, members, finalists, nameOf, onChanged }: {
+function FinalistsCard({ pool, members, finalists, nameOf, onChanged, onScratched }: {
   pool: CupPool;
   members: CupMember[];
   finalists: CupFinalist[];
   nameOf: (id: string) => string;
   onChanged: () => Promise<void>;
+  onScratched: (msg: string) => Promise<void>;
 }) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -534,16 +575,22 @@ function FinalistsCard({ pool, members, finalists, nameOf, onChanged }: {
 
   return (
     <div className="card">
-      <h2>Attending ({finalists.length})</h2>
+      <h2>Attending ({finalists.filter((f) => !f.scratched_at).length})</h2>
       <p className="cup-hint">
         Playing in the final.{' '}
-        {isDraft ? 'Fixed once betting opens.' : 'Fixed — betting has opened.'}
+        {isDraft
+          ? 'Fixed once betting opens.'
+          : 'Fixed — betting has opened. Scratch someone only if they will not play; a player who tees off and withdraws is not scratched.'}
       </p>
       {err && <div className="cup-error-text">{err}</div>}
       <ul className="cup-list">
-        {rows.map((id) => (
+        {rows.map((id) => {
+          const f = finalists.find((x) => x.player_id === id);
+          return (
           <li key={id} className="cup-list-row">
-            <span className="cup-name">{nameOf(id)}</span>
+            <span className="cup-name" style={f?.scratched_at ? { textDecoration: 'line-through', color: '#888' } : undefined}>
+              {nameOf(id)}
+            </span>
             {isDraft ? (
               <label className="cup-check cup-attend">
                 <input
@@ -554,11 +601,18 @@ function FinalistsCard({ pool, members, finalists, nameOf, onChanged }: {
                 />
                 <span>Attending</span>
               </label>
-            ) : (
-              <span className="cup-done">Attending</span>
-            )}
+            ) : f ? (
+              <ScratchButton
+                pool={pool}
+                finalist={f}
+                name={nameOf(id)}
+                isSubject={id === pool.subject_player_id}
+                onDone={onScratched}
+              />
+            ) : null}
           </li>
-        ))}
+          );
+        })}
       </ul>
     </div>
   );
@@ -622,7 +676,7 @@ function ToteCard({ tote, progress, members, pool, nameOf, onRefresh }: {
               <li key={id} className="cup-list-row">
                 <span className="cup-name">{nameOf(id)}</span>
                 <span className={p?.milestone === 'complete' ? 'cup-done' : 'cup-muted'}>{label(p)}</span>
-                <span className="cup-done" style={{ minWidth: 64, textAlign: 'right' }}>{p?.has_apool_pick ? 'A-Pool ✓' : ''}</span>
+                <span className="cup-done" style={{ minWidth: 64, textAlign: 'right' }}>{p?.has_apool_pick ? 'ATrain Pool ✓' : ''}</span>
               </li>
             );
           })}

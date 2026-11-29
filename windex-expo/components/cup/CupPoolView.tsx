@@ -14,12 +14,15 @@ import {
   formatPct,
   formatWhen,
   friendlyCupError,
+  isApoolVoid,
   placeCupTicket,
   submitCupPick,
   type CupClosedData,
   type CupFinalist,
+  type CupMyPayout,
   type CupPick,
   type CupPool,
+  type CupPoolResults,
   type CupProgressRow,
   type CupTicket,
   type CupToteRow,
@@ -38,6 +41,9 @@ export type PoolViewProps = {
   myTickets: CupTicket[];
   myPick: CupPick | null;
   closed: CupClosedData | null;
+  /** Resolved / settled only. */
+  results: CupPoolResults | null;
+  myPayout: CupMyPayout | null;
   members: string[];
   myPlayerId: string | null;
   nameOf: (id: string) => string;
@@ -58,7 +64,7 @@ export function PoolView(props: PoolViewProps) {
       {/* Anchored to the top so the crop never cuts off the subject's head. */}
       <Image source={require('@/assets/images/apool-hero.jpg')} style={cupStyles.hero} contentFit="cover" contentPosition="top" />
       <View style={cupStyles.titleBlock}>
-        <Text style={cupStyles.title}>A-Pool</Text>
+        <Text style={cupStyles.title}>ATrain Pool</Text>
         <Text style={cupStyles.subtitle}>Closest to {subjectFirstName}&apos;s gross wins the pot.</Text>
       </View>
 
@@ -76,8 +82,12 @@ export function PoolView(props: PoolViewProps) {
 
       {!isClosedish && <Deadlines pool={pool} now={props.now} />}
 
+      {(pool.status === 'resolved' || pool.status === 'settled') && props.results && (
+        <ResolvedSummary {...props} results={props.results} />
+      )}
+
       {isClosedish && props.closed ? (
-        <ClosedResults closed={props.closed} nameOf={props.nameOf} />
+        <ClosedResults closed={props.closed} finalists={props.finalists} nameOf={props.nameOf} />
       ) : (
         <>
           <APoolCard {...props} canBet={canBet} />
@@ -119,12 +129,26 @@ function Deadlines({ pool, now }: { pool: CupPool; now: number }) {
   );
 }
 
-function APoolCard({ pool, myPlayerId, myPick, canBet, onChanged }: PoolViewProps & { canBet: boolean }) {
+function APoolCard({ pool, finalists, myPlayerId, myPick, canBet: canBetPool, subjectFirstName, onChanged }: PoolViewProps & { canBet: boolean }) {
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   if (pool.apool_stake_cents === 0) return null;
+  const isVoid = isApoolVoid(pool, finalists);
+  const canBet = canBetPool && !isVoid;
+  if (isVoid) {
+    return (
+      <View style={cupStyles.card}>
+        <Text style={cupStyles.cardTitle}>ATrain Pool · void</Text>
+        <Text style={cupStyles.cardBody}>
+          {subjectFirstName} was scratched, so the ATrain Pool is off and every pick is refunded — nobody owes the{' '}
+          {formatDollars(pool.apool_stake_cents)} stake.
+        </Text>
+        {myPick && <Text style={cupStyles.hint}>Your pick was {myPick.predicted_gross}.</Text>}
+      </View>
+    );
+  }
 
   const submit = async () => {
     setMsg(null);
@@ -149,7 +173,7 @@ function APoolCard({ pool, myPlayerId, myPick, canBet, onChanged }: PoolViewProp
 
   return (
     <View style={cupStyles.card}>
-      <Text style={cupStyles.cardTitle}>A-Pool · {formatDollars(pool.apool_stake_cents)}</Text>
+      <Text style={cupStyles.cardTitle}>ATrain Pool · {formatDollars(pool.apool_stake_cents)}</Text>
       <Text style={cupStyles.cardBody}>
         Your pick: {myPick ? <Text style={cupStyles.bold}>{myPick.predicted_gross}</Text> : 'none yet'}
         {myPick?.is_proxy ? ' (entered by the treasurer)' : ''}
@@ -190,7 +214,8 @@ function ParimutuelCard({
   for (const t of myTickets) myByFinalist.set(t.finalist_player_id, (myByFinalist.get(t.finalist_player_id) ?? 0) + t.amount_cents);
   const myTotal = [...myByFinalist.values()].reduce((a, b) => a + b, 0);
   const remaining = Math.max(0, pool.parimutuel_max_cents - myTotal);
-  const iAmFinalist = !!myPlayerId && finalists.some((f) => f.player_id === myPlayerId);
+  // A scratched player is no longer a finalist (no self-stake rule, no auto-placement).
+  const iAmFinalist = !!myPlayerId && finalists.some((f) => f.player_id === myPlayerId && !f.scratched_at);
   const onOthers = [...myByFinalist.entries()]
     .filter(([fid]) => fid !== myPlayerId)
     .reduce((a, [, c]) => a + c, 0);
@@ -200,7 +225,10 @@ function ParimutuelCard({
 
   const toteBy = new Map(tote.map((t) => [t.finalist_player_id, t]));
   const poolTotal = tote[0]?.pool_total_cents ?? 0;
+  // Scratched finalists sink to the bottom, struck through, with no stepper.
   const rows = [...finalists].sort((a, b) => {
+    const s = Number(!!a.scratched_at) - Number(!!b.scratched_at);
+    if (s !== 0) return s;
     const d = (toteBy.get(b.player_id)?.total_cents ?? 0) - (toteBy.get(a.player_id)?.total_cents ?? 0);
     return d !== 0 ? d : nameOf(a.player_id).localeCompare(nameOf(b.player_id));
   });
@@ -243,6 +271,14 @@ function ParimutuelCard({
         const mine = myByFinalist.get(f.player_id) ?? 0;
         const n = steps[f.player_id] ?? 0;
         const cap = Math.floor(capFor(f.player_id) / unit);
+        if (f.scratched_at) {
+          return (
+            <View key={f.player_id} style={cupStyles.finalistRow}>
+              <Text style={[cupStyles.finalistName, cupStyles.scratched]}>{nameOf(f.player_id)}</Text>
+              <Text style={cupStyles.finalistMeta}>Scratched — bets on him refunded.</Text>
+            </View>
+          );
+        }
         return (
           <View key={f.player_id} style={cupStyles.finalistRow}>
             <View style={cupStyles.finalistTop}>
@@ -317,7 +353,7 @@ function ProgressBoard({ pool, progress, members, nameOf }: PoolViewProps) {
           <View key={id} style={cupStyles.progressRow}>
             <Text style={cupStyles.progressName} numberOfLines={1}>{nameOf(id)}</Text>
             <Text style={[cupStyles.progressState, p?.milestone === 'complete' && cupStyles.progressDone]}>{label(p)}</Text>
-            <Text style={cupStyles.progressPick}>{p?.has_apool_pick ? 'A-Pool ✓' : ''}</Text>
+            <Text style={cupStyles.progressPick}>{p?.has_apool_pick ? 'ATrain Pool ✓' : ''}</Text>
           </View>
         );
       })}
@@ -325,8 +361,15 @@ function ProgressBoard({ pool, progress, members, nameOf }: PoolViewProps) {
   );
 }
 
-function ClosedResults({ closed, nameOf }: { closed: CupClosedData; nameOf: (id: string) => string }) {
-  const odds = [...closed.odds].sort((a, b) => b.total_cents - a.total_cents);
+function ClosedResults({ closed, finalists, nameOf }: {
+  closed: CupClosedData;
+  finalists: CupFinalist[];
+  nameOf: (id: string) => string;
+}) {
+  const scratched = finalists.filter((f) => f.scratched_at).map((f) => f.player_id);
+  const odds = [...closed.odds]
+    .filter((o) => !scratched.includes(o.finalist_player_id))
+    .sort((a, b) => b.total_cents - a.total_cents);
   const poolTotal = odds[0]?.pool_total_cents ?? 0;
   const stakesBy = new Map<string, { fid: string; c: number }[]>();
   for (const s of closed.stakes) {
@@ -348,6 +391,12 @@ function ClosedResults({ closed, nameOf }: { closed: CupClosedData; nameOf: (id:
             <Text style={[cupStyles.oddsCell, cupStyles.bold]}>{formatOdds(o.odds_to_one)}</Text>
           </View>
         ))}
+        {scratched.map((id) => (
+          <View key={id} style={cupStyles.progressRow}>
+            <Text style={[cupStyles.progressName, cupStyles.scratched]} numberOfLines={1}>{nameOf(id)}</Text>
+            <Text style={cupStyles.finalistMeta}>Scratched — bets on him refunded.</Text>
+          </View>
+        ))}
       </View>
       <View style={cupStyles.card}>
         <Text style={cupStyles.cardTitle}>All bets</Text>
@@ -358,7 +407,7 @@ function ClosedResults({ closed, nameOf }: { closed: CupClosedData; nameOf: (id:
               <Text style={cupStyles.finalistMeta}>owes {formatDollars(e.owed_cents)}</Text>
             </View>
             <Text style={cupStyles.finalistMeta}>
-              A-Pool: {e.has_apool_pick ? e.predicted_gross : 'no pick'}
+              ATrain Pool: {e.has_apool_pick ? e.predicted_gross : 'no pick'}
             </Text>
             <Text style={cupStyles.finalistMeta}>
               {(stakesBy.get(e.player_id) ?? [])
@@ -371,6 +420,85 @@ function ClosedResults({ closed, nameOf }: { closed: CupClosedData; nameOf: (id:
         ))}
       </View>
     </>
+  );
+}
+
+function ResolvedSummary({ pool, finalists, results, myPayout, myPlayerId, nameOf, subjectFirstName }: PoolViewProps & {
+  results: CupPoolResults;
+}) {
+  const names = (ids: string[]) => ids.map(nameOf).join(', ');
+  const apoolVoid = isApoolVoid(pool, finalists);
+  const net = myPayout?.net_cents ?? 0;
+  return (
+    <>
+      <View style={cupStyles.card}>
+        <Text style={cupStyles.cardTitle}>Cup winner</Text>
+        {results.cup_winners.length === 0 ? (
+          <Text style={cupStyles.cardBody}>No finishing order was recorded for the finalists.</Text>
+        ) : (
+          results.cup_winners.map((w) => (
+            <Text key={w.player_id} style={cupStyles.cardBody}>
+              <Text style={cupStyles.bold}>{nameOf(w.player_id)}</Text> at {formatOdds(w.odds_to_one)} · backed with{' '}
+              {formatDollars(w.total_cents)} of {formatDollars(results.pool_total_cents)}
+            </Text>
+          ))
+        )}
+      </View>
+
+      {pool.apool_stake_cents > 0 && (
+        <View style={cupStyles.card}>
+          <Text style={cupStyles.cardTitle}>ATrain Pool</Text>
+          {apoolVoid || results.apool_pot_cents === 0 ? (
+            <Text style={cupStyles.cardBody}>
+              {apoolVoid ? `Void — ${subjectFirstName} was scratched; every pick refunded.` : 'No ATrain Pool picks were in at close.'}
+            </Text>
+          ) : (
+            <>
+              <Text style={cupStyles.cardBody}>
+                {subjectFirstName}&apos;s gross: <Text style={cupStyles.bold}>{results.actual_gross ?? '—'}</Text>
+              </Text>
+              <Text style={cupStyles.cardBody}>
+                {results.apool_winner_ids.length > 1 ? 'Winners' : 'Winner'}:{' '}
+                <Text style={cupStyles.bold}>{names(results.apool_winner_ids) || '—'}</Text>
+                {results.apool_margin != null ? ` · off by ${results.apool_margin}` : ''} · pot {formatDollars(results.apool_pot_cents)}
+              </Text>
+            </>
+          )}
+        </View>
+      )}
+
+      {myPlayerId && (
+        <View style={cupStyles.card}>
+          <Text style={cupStyles.cardTitle}>Your results</Text>
+          {!myPayout ? (
+            <Text style={cupStyles.cardBody}>You had no entry in this pool.</Text>
+          ) : (
+            <>
+              <ResultLine label="ATrain Pool payout" cents={myPayout.apool_payout_cents} />
+              <ResultLine label="Parimutuel payout" cents={myPayout.parimutuel_payout_cents} />
+              <ResultLine label="Owed" cents={myPayout.owed_cents} />
+              <Text style={[cupStyles.netLine, { color: net > 0 ? '#2E7D32' : net < 0 ? '#C62828' : '#1A1A1A' }]}>
+                {net > 0 ? `You receive ${formatMoney(net)}` : net < 0 ? `You owe ${formatMoney(-net)}` : 'All square — nothing to settle'}
+              </Text>
+              <Text style={cupStyles.hint}>
+                Settlement: {myPayout.settlement_status === 'done' ? 'done ✓' : 'pending — the treasurer settles by Venmo'}
+              </Text>
+            </>
+          )}
+        </View>
+      )}
+    </>
+  );
+}
+
+const formatMoney = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+
+function ResultLine({ label, cents }: { label: string; cents: number }) {
+  return (
+    <View style={cupStyles.deadlineRow}>
+      <Text style={[cupStyles.cardBody, { flex: 1, marginTop: 0 }]}>{label}</Text>
+      <Text style={[cupStyles.cardBody, { marginTop: 0, fontVariant: ['tabular-nums'] }]}>{formatMoney(cents)}</Text>
+    </View>
   );
 }
 
@@ -477,4 +605,6 @@ export const cupStyles = StyleSheet.create({
 
   betBlock: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E5E5E5', paddingVertical: 10 },
   betHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' },
+  scratched: { textDecorationLine: 'line-through', color: MUTED },
+  netLine: { fontSize: 18, fontWeight: '800', marginTop: 10 },
 });

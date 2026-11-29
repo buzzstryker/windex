@@ -1,7 +1,7 @@
 /**
  * Windex Cup betting (A-Pool + Cup Parimutuel) — client data layer.
  *
- * Schema: windex-api migrations 063–065. Every write goes through a SECURITY
+ * Schema: windex-api migrations 063–066 (066: finalist scratch). Every write goes through a SECURITY
  * DEFINER RPC (cup_submit_pick, cup_place_ticket); reads are PostgREST under the
  * caller's JWT, so RLS decides visibility: a bettor sees only their own tickets
  * and pick until the pool closes, while the tote totals and the coarse entry
@@ -41,7 +41,33 @@ export type CupPool = {
   created_at: string;
 };
 
-export type CupFinalist = { pool_id: string; player_id: string; is_attending: boolean };
+export type CupFinalist = {
+  pool_id: string;
+  player_id: string;
+  is_attending: boolean;
+  /** Set by cup_scratch_finalist (migration 066): bets on them were refunded. */
+  scratched_at: string | null;
+};
+
+/** cup_pool_results (written by resolve; readable by the group). */
+export type CupPoolResults = {
+  pool_total_cents: number;
+  apool_pot_cents: number;
+  actual_gross: number | null;
+  apool_margin: number | null;
+  apool_winner_ids: string[];
+  cup_winners: { player_id: string; total_cents: number; odds_to_one: number | null }[];
+};
+
+/** The caller's own cup_payouts row (RLS: own row only). */
+export type CupMyPayout = {
+  apool_payout_cents: number;
+  parimutuel_payout_cents: number;
+  owed_cents: number;
+  net_cents: number;
+  is_apool_winner: boolean;
+  settlement_status: 'pending' | 'done';
+};
 
 export type CupToteRow = {
   finalist_player_id: string;
@@ -136,7 +162,52 @@ export async function getCupPool(includeDraft: boolean): Promise<CupPool | null>
 }
 
 export function getCupFinalists(poolId: string): Promise<CupFinalist[]> {
-  return restGet<CupFinalist[]>(`cup_pool_finalists?pool_id=${eq(poolId)}&select=pool_id,player_id,is_attending`);
+  return restGet<CupFinalist[]>(
+    `cup_pool_finalists?pool_id=${eq(poolId)}&select=pool_id,player_id,is_attending,scratched_at`,
+  );
+}
+
+/** True when the A-Pool subject was scratched: the A-Pool is void and every pick refunded. */
+export function isApoolVoid(pool: CupPool, finalists: CupFinalist[]): boolean {
+  return finalists.some((f) => f.player_id === pool.subject_player_id && !!f.scratched_at);
+}
+
+export async function getCupResults(poolId: string): Promise<CupPoolResults | null> {
+  const rows = await restGet<CupPoolResults[]>(
+    `cup_pool_results?pool_id=${eq(poolId)}` +
+      '&select=pool_total_cents,apool_pot_cents,actual_gross,apool_margin,apool_winner_ids,cup_winners',
+  );
+  const r = rows[0];
+  if (!r) return null;
+  const n = (v: unknown) => (v == null ? null : Number(v));
+  return {
+    pool_total_cents: Number(r.pool_total_cents),
+    apool_pot_cents: Number(r.apool_pot_cents),
+    actual_gross: n(r.actual_gross),
+    apool_margin: n(r.apool_margin),
+    apool_winner_ids: r.apool_winner_ids ?? [],
+    cup_winners: (r.cup_winners ?? []).map((w) => ({
+      player_id: w.player_id,
+      total_cents: Number(w.total_cents),
+      odds_to_one: n(w.odds_to_one),
+    })),
+  };
+}
+
+export async function getMyCupPayout(poolId: string, playerId: string): Promise<CupMyPayout | null> {
+  const rows = await restGet<CupMyPayout[]>(
+    `cup_payouts?pool_id=${eq(poolId)}&player_id=${eq(playerId)}` +
+      '&select=apool_payout_cents,parimutuel_payout_cents,owed_cents,net_cents,is_apool_winner,settlement_status',
+  );
+  const r = rows[0];
+  if (!r) return null;
+  return {
+    ...r,
+    apool_payout_cents: Number(r.apool_payout_cents),
+    parimutuel_payout_cents: Number(r.parimutuel_payout_cents),
+    owed_cents: Number(r.owed_cents),
+    net_cents: Number(r.net_cents),
+  };
 }
 
 export async function getCupTote(poolId: string): Promise<CupToteRow[]> {
@@ -286,7 +357,9 @@ export function friendlyCupError(e: unknown, pool?: CupPool | null): string {
   if (/treasurer cannot bet/i.test(raw)) return 'The treasurer cannot bet or pick in a pool that has been closed and reopened.';
   if (/predicted_gross|cup_apool_picks_predicted_gross_check/i.test(raw)) return 'Enter a whole-stroke gross between 1 and 300.';
   if (/is not a multiple of/i.test(raw)) return 'Bets go in whole-dollar amounts.';
-  if (/has no A-Pool/i.test(raw)) return 'This pool has no A-Pool.';
+  if (/has no A-Pool/i.test(raw)) return 'This pool has no ATrain Pool.';
+  if (/A-Pool is void/i.test(raw)) return 'The ATrain Pool is void — the subject was scratched, so every pick is refunded.';
+  if (/is scratched/i.test(raw)) return 'That player was scratched — bets on them are refunded and no new bets are accepted.';
   if (/Sign in first/i.test(raw)) return 'Your session ended. Sign in again.';
   return raw;
 }
