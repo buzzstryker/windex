@@ -282,8 +282,12 @@ function BannerCard({ pool, done }: { pool: CupPool; done: (msg: string) => Prom
 
   const choose = () => {
     setErr(null);
-    pickAndResizeImage(1600, 0.85)
+    pickAndResizeImage(1600, 0.85, () => setBusy(true))
       .then(async (img) => {
+        if (!img) {
+          setBusy(false);
+          return;
+        }
         setBusy(true);
         try {
           await uploadCupBanner(pool, img.blob);
@@ -294,7 +298,10 @@ function BannerCard({ pool, done }: { pool: CupPool; done: (msg: string) => Prom
           setBusy(false);
         }
       })
-      .catch((e) => setErr(errText(e)));
+      .catch((e) => {
+        setBusy(false);
+        setErr(errText(e));
+      });
   };
 
   const remove = async () => {
