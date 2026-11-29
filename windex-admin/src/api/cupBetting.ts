@@ -367,6 +367,6 @@ export function venmoLink(handle: string, netCents: number): string {
   const amount = (Math.abs(netCents) / 100).toFixed(2);
   return (
     `https://venmo.com/${encodeURIComponent(handle.trim().replace(/^@/, ''))}?txn=${txn}&amount=${amount}` +
-    '&note=Windex%20Cup%202026%20-%20A-Pool%20%2B%20Parimutuel'
+    '&note=Windex%20Cup%202026%20-%20ATrain%20Pool%20%2B%20Parimutuel'
   );
 }

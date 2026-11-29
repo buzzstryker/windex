@@ -212,7 +212,7 @@ export function CupBetting() {
     <div className="cup-page">
       <div className="page-header">
         <h1>Cup Betting</h1>
-        <p>Windex Cup · A-Pool + Cup Parimutuel</p>
+        <p>Windex Cup · ATrain Pool + Cup Parimutuel</p>
       </div>
       {error && <div className="card cup-error">{error}</div>}
 
@@ -355,11 +355,11 @@ function CreatePoolCard({ season, subjectName, onCreated }: {
     <div className="card">
       <h2>Create pool · {seasonLabel(season)}</h2>
       <p className="cup-hint">
-        Starts as a draft, hidden from players. Stakes use the schema defaults: A-Pool $10, parimutuel up to $50 in $1
+        Starts as a draft, hidden from players. Stakes use the schema defaults: ATrain Pool $10, parimutuel up to $50 in $1
         units, finalists keep ≥ $10 on themselves, winner takes all.
       </p>
       <div className="cup-field">
-        <span className="cup-label">A-Pool subject</span>
+        <span className="cup-label">ATrain Pool subject</span>
         <div>{subjectName}</div>
       </div>
       <div className="cup-field">
@@ -421,7 +421,7 @@ function StatusCard({ pool, subjectName, finalistCount, onOpened, onDeleted }: {
         <span className="badge" style={{ background: st.bg, color: st.fg, fontSize: 14 }}>{pool.status.toUpperCase()}</span>
       </div>
       <div className="cup-kv"><span>Subject</span><span>{subjectName}</span></div>
-      <div className="cup-kv"><span>Stakes</span><span>A-Pool {dollars(pool.apool_stake_cents)} · max {dollars(pool.parimutuel_max_cents)} · self ≥ {dollars(pool.min_self_stake_cents)}</span></div>
+      <div className="cup-kv"><span>Stakes</span><span>ATrain Pool {dollars(pool.apool_stake_cents)} · max {dollars(pool.parimutuel_max_cents)} · self ≥ {dollars(pool.min_self_stake_cents)}</span></div>
       <div className="cup-kv"><span>Opened</span><span>{fmtWhen(pool.opened_at)}</span></div>
       {pool.closed_at && <div className="cup-kv"><span>Closed</span><span>{fmtWhen(pool.closed_at)}</span></div>}
 
@@ -676,7 +676,7 @@ function ToteCard({ tote, progress, members, pool, nameOf, onRefresh }: {
               <li key={id} className="cup-list-row">
                 <span className="cup-name">{nameOf(id)}</span>
                 <span className={p?.milestone === 'complete' ? 'cup-done' : 'cup-muted'}>{label(p)}</span>
-                <span className="cup-done" style={{ minWidth: 64, textAlign: 'right' }}>{p?.has_apool_pick ? 'A-Pool ✓' : ''}</span>
+                <span className="cup-done" style={{ minWidth: 64, textAlign: 'right' }}>{p?.has_apool_pick ? 'ATrain Pool ✓' : ''}</span>
               </li>
             );
           })}

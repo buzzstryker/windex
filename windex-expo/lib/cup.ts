@@ -357,8 +357,8 @@ export function friendlyCupError(e: unknown, pool?: CupPool | null): string {
   if (/treasurer cannot bet/i.test(raw)) return 'The treasurer cannot bet or pick in a pool that has been closed and reopened.';
   if (/predicted_gross|cup_apool_picks_predicted_gross_check/i.test(raw)) return 'Enter a whole-stroke gross between 1 and 300.';
   if (/is not a multiple of/i.test(raw)) return 'Bets go in whole-dollar amounts.';
-  if (/has no A-Pool/i.test(raw)) return 'This pool has no A-Pool.';
-  if (/A-Pool is void/i.test(raw)) return 'The A-Pool is void — the subject was scratched, so every pick is refunded.';
+  if (/has no A-Pool/i.test(raw)) return 'This pool has no ATrain Pool.';
+  if (/A-Pool is void/i.test(raw)) return 'The ATrain Pool is void — the subject was scratched, so every pick is refunded.';
   if (/is scratched/i.test(raw)) return 'That player was scratched — bets on them are refunded and no new bets are accepted.';
   if (/Sign in first/i.test(raw)) return 'Your session ended. Sign in again.';
   return raw;

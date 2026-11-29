@@ -64,7 +64,7 @@ export function PoolView(props: PoolViewProps) {
       {/* Anchored to the top so the crop never cuts off the subject's head. */}
       <Image source={require('@/assets/images/apool-hero.jpg')} style={cupStyles.hero} contentFit="cover" contentPosition="top" />
       <View style={cupStyles.titleBlock}>
-        <Text style={cupStyles.title}>A-Pool</Text>
+        <Text style={cupStyles.title}>ATrain Pool</Text>
         <Text style={cupStyles.subtitle}>Closest to {subjectFirstName}&apos;s gross wins the pot.</Text>
       </View>
 
@@ -140,9 +140,9 @@ function APoolCard({ pool, finalists, myPlayerId, myPick, canBet: canBetPool, su
   if (isVoid) {
     return (
       <View style={cupStyles.card}>
-        <Text style={cupStyles.cardTitle}>A-Pool · void</Text>
+        <Text style={cupStyles.cardTitle}>ATrain Pool · void</Text>
         <Text style={cupStyles.cardBody}>
-          {subjectFirstName} was scratched, so the A-Pool is off and every pick is refunded — nobody owes the{' '}
+          {subjectFirstName} was scratched, so the ATrain Pool is off and every pick is refunded — nobody owes the{' '}
           {formatDollars(pool.apool_stake_cents)} stake.
         </Text>
         {myPick && <Text style={cupStyles.hint}>Your pick was {myPick.predicted_gross}.</Text>}
@@ -173,7 +173,7 @@ function APoolCard({ pool, finalists, myPlayerId, myPick, canBet: canBetPool, su
 
   return (
     <View style={cupStyles.card}>
-      <Text style={cupStyles.cardTitle}>A-Pool · {formatDollars(pool.apool_stake_cents)}</Text>
+      <Text style={cupStyles.cardTitle}>ATrain Pool · {formatDollars(pool.apool_stake_cents)}</Text>
       <Text style={cupStyles.cardBody}>
         Your pick: {myPick ? <Text style={cupStyles.bold}>{myPick.predicted_gross}</Text> : 'none yet'}
         {myPick?.is_proxy ? ' (entered by the treasurer)' : ''}
@@ -353,7 +353,7 @@ function ProgressBoard({ pool, progress, members, nameOf }: PoolViewProps) {
           <View key={id} style={cupStyles.progressRow}>
             <Text style={cupStyles.progressName} numberOfLines={1}>{nameOf(id)}</Text>
             <Text style={[cupStyles.progressState, p?.milestone === 'complete' && cupStyles.progressDone]}>{label(p)}</Text>
-            <Text style={cupStyles.progressPick}>{p?.has_apool_pick ? 'A-Pool ✓' : ''}</Text>
+            <Text style={cupStyles.progressPick}>{p?.has_apool_pick ? 'ATrain Pool ✓' : ''}</Text>
           </View>
         );
       })}
@@ -407,7 +407,7 @@ function ClosedResults({ closed, finalists, nameOf }: {
               <Text style={cupStyles.finalistMeta}>owes {formatDollars(e.owed_cents)}</Text>
             </View>
             <Text style={cupStyles.finalistMeta}>
-              A-Pool: {e.has_apool_pick ? e.predicted_gross : 'no pick'}
+              ATrain Pool: {e.has_apool_pick ? e.predicted_gross : 'no pick'}
             </Text>
             <Text style={cupStyles.finalistMeta}>
               {(stakesBy.get(e.player_id) ?? [])
@@ -447,10 +447,10 @@ function ResolvedSummary({ pool, finalists, results, myPayout, myPlayerId, nameO
 
       {pool.apool_stake_cents > 0 && (
         <View style={cupStyles.card}>
-          <Text style={cupStyles.cardTitle}>A-Pool</Text>
+          <Text style={cupStyles.cardTitle}>ATrain Pool</Text>
           {apoolVoid || results.apool_pot_cents === 0 ? (
             <Text style={cupStyles.cardBody}>
-              {apoolVoid ? `Void — ${subjectFirstName} was scratched; every pick refunded.` : 'No A-Pool picks were in at close.'}
+              {apoolVoid ? `Void — ${subjectFirstName} was scratched; every pick refunded.` : 'No ATrain Pool picks were in at close.'}
             </Text>
           ) : (
             <>
@@ -474,7 +474,7 @@ function ResolvedSummary({ pool, finalists, results, myPayout, myPlayerId, nameO
             <Text style={cupStyles.cardBody}>You had no entry in this pool.</Text>
           ) : (
             <>
-              <ResultLine label="A-Pool payout" cents={myPayout.apool_payout_cents} />
+              <ResultLine label="ATrain Pool payout" cents={myPayout.apool_payout_cents} />
               <ResultLine label="Parimutuel payout" cents={myPayout.parimutuel_payout_cents} />
               <ResultLine label="Owed" cents={myPayout.owed_cents} />
               <Text style={[cupStyles.netLine, { color: net > 0 ? '#2E7D32' : net < 0 ? '#C62828' : '#1A1A1A' }]}>

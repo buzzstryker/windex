@@ -42,7 +42,7 @@ const fmtWhen = (iso: string | null) =>
 
 const WARNING_TEXT: Record<string, string> = {
   attendee_not_entered: 'attending but has not entered (no auto-placement, owes $0)',
-  entrant_without_apool_pick: 'entered without an A-Pool pick (left out of the A-Pool)',
+  entrant_without_apool_pick: 'entered without an ATrain Pool pick (left out of the ATrain Pool)',
 };
 
 const ACTION_TEXT: Record<string, string> = {
@@ -51,8 +51,8 @@ const ACTION_TEXT: Record<string, string> = {
   reopen: 'Reopened',
   view_bettor: 'Viewed bettor',
   void_ticket: 'Voided ticket',
-  proxy_pick: 'Proxy A-Pool pick',
-  correct_pick: 'Corrected A-Pool pick',
+  proxy_pick: 'Proxy ATrain Pool pick',
+  correct_pick: 'Corrected ATrain Pool pick',
   scratch: 'Scratched',
   resolve: 'Resolved',
   unresolve: 'Unresolved',
@@ -148,7 +148,7 @@ export function ScratchButton({ pool, finalist, name, isSubject, onDone }: {
       >
         <p>
           Only for someone who will not play. A finalist who tees off and withdraws is <b>not</b> scratched.
-          Every bet on {name} is voided and they stop being a finalist; their own bets on others and their A-Pool pick stand.
+          Every bet on {name} is voided and they stop being a finalist; their own bets on others and their ATrain Pool pick stand.
         </p>
         {pool.status === 'closed' && (
           <p>
@@ -156,7 +156,7 @@ export function ScratchButton({ pool, finalist, name, isSubject, onDone }: {
             on themselves; non-finalists simply owe less. Bettors stay locked out.
           </p>
         )}
-        {isSubject && <p><b>{name} is the A-Pool subject: the A-Pool becomes void and every pick is refunded.</b></p>}
+        {isSubject && <p><b>{name} is the ATrain Pool subject: the ATrain Pool becomes void and every pick is refunded.</b></p>}
         <p>This cannot be undone.</p>
       </ReasonModal>
     </>
@@ -312,7 +312,7 @@ function CorrectionsCard({ pool, progress, myIds, nameOf, onChanged }: {
           {rows.map((r, i) => (
             <li key={r.ticket_id ?? `pick-${i}`} className="cup-list-row">
               {r.kind === 'pick' ? (
-                <span className="cup-name">A-Pool pick <b>{r.predicted_gross}</b>{r.is_proxy ? ' (proxy)' : ''}</span>
+                <span className="cup-name">ATrain Pool pick <b>{r.predicted_gross}</b>{r.is_proxy ? ' (proxy)' : ''}</span>
               ) : (
                 <>
                   <span className="cup-name" style={r.correction_of || voided.has(r.ticket_id ?? '') ? { textDecoration: 'line-through', color: '#888' } : undefined}>
@@ -339,7 +339,7 @@ function CorrectionsCard({ pool, progress, myIds, nameOf, onChanged }: {
 
       {bettor && !hasPick && pool.apool_stake_cents > 0 && (
         <div className="cup-field" style={{ marginTop: 14 }}>
-          <label className="cup-label" htmlFor="cup-proxy">Proxy A-Pool pick for {nameOf(bettor)} (gross)</label>
+          <label className="cup-label" htmlFor="cup-proxy">Proxy ATrain Pool pick for {nameOf(bettor)} (gross)</label>
           <input id="cup-proxy" className="cup-input" inputMode="numeric" value={gross}
             onChange={(e) => setGross(e.target.value.replace(/[^0-9]/g, ''))} />
           <div className="cup-actions">
@@ -539,7 +539,7 @@ export function ResultsCard({ pool, finalists, subjectName, nameOf, onPoolSaved,
       <div className="cup-field" style={{ marginTop: 14 }}>
         <span className="cup-label">{subjectName} — GROSS</span>
         {apoolVoid ? (
-          <div className="cup-muted">A-Pool void (subject scratched). No gross needed.</div>
+          <div className="cup-muted">ATrain Pool void (subject scratched). No gross needed.</div>
         ) : champGross != null ? (
           <div><b>{champGross}</b> <span className="cup-muted">from championship results</span>
             {pool.subject_gross_override != null && pool.subject_gross_override !== champGross && (
@@ -634,7 +634,7 @@ function PayoutTable({ rows, nameOf }: { rows: CupPayoutPreviewRow[]; nameOf: (i
   const sum = rows.reduce((s, r) => s + r.net_cents, 0);
   return (
     <table className="cup-table" style={{ marginTop: 10 }}>
-      <thead><tr><th>Player</th><th>A-Pool</th><th>Pari</th><th>Owed</th><th>Net</th></tr></thead>
+      <thead><tr><th>Player</th><th>ATrain Pool</th><th>Pari</th><th>Owed</th><th>Net</th></tr></thead>
       <tbody>
         {sorted.map((r) => (
           <tr key={r.player_id}>
