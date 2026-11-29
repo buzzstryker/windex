@@ -25,6 +25,7 @@ import { Image } from 'expo-image';
 import { OLIVE, cupStyles } from '@/components/cup/CupPoolView';
 import {
   cupTerms,
+  type CupBannerCategory,
   type CupBannerPhoto,
   type CupClosedData,
   type CupFinalist,
@@ -62,7 +63,8 @@ import {
   addBannerPhoto,
   deleteBannerPhoto,
   reorderBannerPhotos,
-  updateBannerCaption,
+  updateBannerPhoto,
+  type BannerPhotoFields,
   treasurerViewBettor,
   unresolveCupPool,
   venmoLink,
@@ -117,6 +119,8 @@ export type TreasurerViewProps = {
   memberIds: string[];
   /** Banner photos for this pool (069), in rotation order — Setup → Banner photos. */
   bannerPhotos: CupBannerPhoto[];
+  /** Display caption per banner photo id (built from history, or free text). */
+  bannerCaptions: Map<string, string>;
   nameOf: (id: string) => string;
   subjectName: string;
   /** Reload the whole Cup screen (pool status, finalists, tote). */
@@ -284,27 +288,111 @@ function useConfirm(done: (msg: string) => Promise<void>) {
 // ---------------------------------------------------------------------------
 
 /**
- * Banner photos (069): list with thumbnail + caption (editable), up/down reorder,
- * remove (row + Storage file), and Add photo — pick (iOS photo library, the
- * DOM-attached picker) → resize ≤1600px, JPEG 85 → upload → row. Any status.
+ * Banner photos (069/070): list with thumbnail + caption, up/down reorder,
+ * remove (row + Storage file), edit, and Add photo — pick (iOS photo library,
+ * the DOM-attached picker) → resize ≤1600px, JPEG 85 → upload → row. A photo
+ * names a player + category (Cup / Points / Socks; caption built from history)
+ * or is "Other" with a free-text caption. Any status.
  */
-function BannerPhotosCard({ pool, photos, done, ask }: {
+type HonorDraft = { player_id: string | null; category: CupBannerCategory | 'other'; caption: string };
+
+const CATEGORY_LABEL: Record<HonorDraft['category'], string> = {
+  cup: 'Cup', points: 'Points', socks: 'Socks', other: 'Other',
+};
+
+function draftOf(p: CupBannerPhoto): HonorDraft {
+  return p.player_id && p.category
+    ? { player_id: p.player_id, category: p.category, caption: '' }
+    : { player_id: null, category: 'other', caption: p.caption ?? '' };
+}
+
+function draftError(d: HonorDraft): string | null {
+  if (d.category === 'other') return d.caption.trim() ? null : 'Type a caption.';
+  return d.player_id ? null : 'Pick a player.';
+}
+
+function draftFields(d: HonorDraft): BannerPhotoFields {
+  return d.category === 'other'
+    ? { player_id: null, category: null, caption: d.caption.trim() }
+    : { player_id: d.player_id, category: d.category, caption: null };
+}
+
+function Chip({ label, on, onPress, disabled }: { label: string; on: boolean; onPress: () => void; disabled?: boolean }) {
+  return (
+    <Pressable style={[s.chip, on && s.chipOn, disabled && { opacity: 0.5 }]} onPress={onPress} disabled={disabled}>
+      <Text style={[s.chipText, on && s.chipTextOn]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function HonorFields({ draft, setDraft, memberIds, nameOf, disabled }: {
+  draft: HonorDraft;
+  setDraft: (d: HonorDraft) => void;
+  memberIds: string[];
+  nameOf: (id: string) => string;
+  disabled?: boolean;
+}) {
+  const people = useMemo(() => {
+    const ids = new Set(memberIds);
+    if (draft.player_id) ids.add(draft.player_id);
+    return [...ids].sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+  }, [memberIds, draft.player_id, nameOf]);
+  return (
+    <>
+      <Text style={s.label}>Category</Text>
+      <View style={s.chips}>
+        {(['cup', 'points', 'socks', 'other'] as const).map((c) => (
+          <Chip key={c} label={CATEGORY_LABEL[c]} on={draft.category === c} disabled={disabled}
+            onPress={() => setDraft({ ...draft, category: c })} />
+        ))}
+      </View>
+      {draft.category === 'other' ? (
+        <>
+          <Text style={s.label}>Caption</Text>
+          <TextInput
+            style={[cupStyles.input, s.inputFull]}
+            value={draft.caption}
+            onChangeText={(t) => setDraft({ ...draft, caption: t })}
+            placeholder="Caption (required)"
+            placeholderTextColor={MUTED}
+            editable={!disabled}
+          />
+        </>
+      ) : (
+        <>
+          <Text style={s.label}>Player</Text>
+          <View style={s.chips}>
+            {people.map((id) => (
+              <Chip key={id} label={nameOf(id)} on={draft.player_id === id} disabled={disabled}
+                onPress={() => setDraft({ ...draft, player_id: id })} />
+            ))}
+          </View>
+        </>
+      )}
+    </>
+  );
+}
+
+function BannerPhotosCard({ pool, photos, captions, memberIds, nameOf, done, ask }: {
   pool: CupPool;
   photos: CupBannerPhoto[];
+  captions: Map<string, string>;
+  memberIds: string[];
+  nameOf: (id: string) => string;
   done: (msg: string) => Promise<void>;
   ask: (p: Pending) => void;
 }) {
-  const [caption, setCaption] = useState('');
+  const [draft, setDraft] = useState<HonorDraft>({ player_id: null, category: 'cup', caption: '' });
   const [adding, setAdding] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [editing, setEditing] = useState<{ id: string; draft: HonorDraft } | null>(null);
 
   const add = () => {
     setErr(null);
-    const c = caption.trim();
-    if (!c) {
-      setErr('Type a caption first.');
+    const bad = draftError(draft);
+    if (bad) {
+      setErr(bad);
       return;
     }
     pickAndResizeImage(1600, 0.85, () => setAdding(true))
@@ -316,8 +404,8 @@ function BannerPhotosCard({ pool, photos, done, ask }: {
         setAdding(true);
         try {
           const next = photos.reduce((m, p) => Math.max(m, p.sort_order), -1) + 1;
-          await addBannerPhoto(pool, img.blob, c, next);
-          setCaption('');
+          await addBannerPhoto(pool, img.blob, draftFields(draft), next);
+          setDraft({ player_id: null, category: draft.category, caption: '' });
           await done('Photo added');
         } catch (e) {
           setErr(errText(e));
@@ -351,6 +439,20 @@ function BannerPhotosCard({ pool, photos, done, ask }: {
     void run(photos[i].id, () => reorderBannerPhotos(photos, order), 'Order saved');
   };
 
+  const saveEdit = () => {
+    if (!editing) return;
+    const bad = draftError(editing.draft);
+    if (bad) {
+      setErr(bad);
+      return;
+    }
+    const { id, draft: d } = editing;
+    void run(id, async () => {
+      await updateBannerPhoto(id, draftFields(d));
+      setEditing(null);
+    }, 'Photo updated');
+  };
+
   return (
     <Card
       title={`Banner photos · ${photos.length}`}
@@ -358,56 +460,50 @@ function BannerPhotosCard({ pool, photos, done, ask }: {
     >
       <ErrorLine text={err} />
       {photos.map((p, i) => {
-        const draft = edits[p.id] ?? p.caption;
-        const changed = draft.trim() !== p.caption && draft.trim() !== '';
         const busy = busyId === p.id;
+        const isEditing = editing?.id === p.id;
         return (
           <View key={p.id} style={s.photoRow}>
             <Image source={{ uri: p.image_url }} style={s.thumb} contentFit="cover" />
             <View style={{ flex: 1, gap: 6 }}>
-              <TextInput
-                style={[cupStyles.input, s.inputFull]}
-                value={draft}
-                onChangeText={(t) => setEdits((e) => ({ ...e, [p.id]: t }))}
-                placeholder="Caption"
-                placeholderTextColor={MUTED}
-                editable={!busy}
-              />
-              <View style={s.photoBtns}>
-                {changed && (
-                  <Btn small label="Save" busy={busy} onPress={() => void run(p.id, async () => {
-                    await updateBannerCaption(p.id, draft.trim());
-                    setEdits((e) => { const n = { ...e }; delete n[p.id]; return n; });
-                  }, 'Caption saved')} />
-                )}
-                <Btn small tone="secondary" label="▲" disabled={i === 0 || busyId !== null} onPress={() => move(i, -1)} />
-                <Btn small tone="secondary" label="▼" disabled={i === photos.length - 1 || busyId !== null} onPress={() => move(i, 1)} />
-                <Btn small tone="danger" label="Remove" disabled={busyId !== null} onPress={() => ask({
-                  title: 'Remove this photo?',
-                  body: `“${p.caption}” comes out of the rotation and its file is deleted.`,
-                  confirmLabel: 'Remove',
-                  destructive: true,
-                  run: async () => {
-                    const r = await deleteBannerPhoto(p);
-                    return r.fileDeleted ? 'Photo removed' : `Photo removed (file left in Storage: ${r.fileNote})`;
-                  },
-                })} />
-              </View>
+              <Text style={s.rowName}>{captions.get(p.id) ?? p.caption ?? '—'}</Text>
+              {isEditing ? (
+                <>
+                  <HonorFields draft={editing.draft} setDraft={(d) => setEditing({ id: p.id, draft: d })}
+                    memberIds={memberIds} nameOf={nameOf} disabled={busy} />
+                  <View style={s.photoBtns}>
+                    <Btn small label="Save" busy={busy} onPress={saveEdit} />
+                    <Btn small tone="secondary" label="Cancel" disabled={busy} onPress={() => setEditing(null)} />
+                  </View>
+                </>
+              ) : (
+                <View style={s.photoBtns}>
+                  <Btn small tone="secondary" label="Edit" disabled={busyId !== null}
+                    onPress={() => { setErr(null); setEditing({ id: p.id, draft: draftOf(p) }); }} />
+                  <Btn small tone="secondary" label="▲" disabled={i === 0 || busyId !== null} onPress={() => move(i, -1)} />
+                  <Btn small tone="secondary" label="▼" disabled={i === photos.length - 1 || busyId !== null} onPress={() => move(i, 1)} />
+                  <Btn small tone="danger" label="Remove" disabled={busyId !== null} onPress={() => ask({
+                    title: 'Remove this photo?',
+                    body: `“${captions.get(p.id) ?? p.caption ?? 'This photo'}” comes out of the rotation and its file is deleted.`,
+                    confirmLabel: 'Remove',
+                    destructive: true,
+                    run: async () => {
+                      const r = await deleteBannerPhoto(p);
+                      return r.fileDeleted ? 'Photo removed' : `Photo removed (file left in Storage: ${r.fileNote})`;
+                    },
+                  })} />
+                </View>
+              )}
             </View>
           </View>
         );
       })}
 
-      <Text style={s.label}>Add a photo</Text>
-      <TextInput
-        style={[cupStyles.input, s.inputFull]}
-        value={caption}
-        onChangeText={setCaption}
-        placeholder="Caption (required), e.g. 2025 Cup Champion — Alan Miller"
-        placeholderTextColor={MUTED}
-        editable={!adding}
-      />
-      <Btn label="Add photo…" busy={adding} disabled={!caption.trim()} onPress={add} />
+      <Text style={[s.label, { marginTop: 12, fontSize: 16 }]}>Add a photo</Text>
+      <HonorFields draft={draft} setDraft={setDraft} memberIds={memberIds} nameOf={nameOf} disabled={adding} />
+      <View style={{ marginTop: 8 }}>
+        <Btn label="Add photo…" busy={adding} disabled={!!draftError(draft)} onPress={add} />
+      </View>
     </Card>
   );
 }
@@ -434,7 +530,7 @@ function DateTimeField({ value, onChange, disabled }: { value: string; onChange:
 
 const dollarsField = (c: number | null) => (c == null ? '' : String(c / 100));
 
-function SetupTab({ pool, finalists, memberIds, bannerPhotos, nameOf, done }: TabProps) {
+function SetupTab({ pool, finalists, memberIds, bannerPhotos, bannerCaptions, nameOf, done }: TabProps) {
   const isDraft = pool.status === 'draft';
   const editableDates = isDraft || pool.status === 'open';
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -507,7 +603,8 @@ function SetupTab({ pool, finalists, memberIds, bannerPhotos, nameOf, done }: Ta
 
   return (
     <>
-      <BannerPhotosCard pool={pool} photos={bannerPhotos} done={done} ask={ask} />
+      <BannerPhotosCard pool={pool} photos={bannerPhotos} captions={bannerCaptions} memberIds={memberIds}
+        nameOf={nameOf} done={done} ask={ask} />
       {editableDates && (
       <>
       <Card

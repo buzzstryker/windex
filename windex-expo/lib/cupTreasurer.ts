@@ -8,7 +8,7 @@
  */
 import { getApiBase, getSupabaseAnonKey } from './config';
 import { ApiError, getStoredAccessToken, rpcFetch } from './api';
-import { WINDEX_CUP_GROUP_ID, restGet, type CupBannerPhoto, type CupPool } from './cup';
+import { WINDEX_CUP_GROUP_ID, restGet, type CupBannerCategory, type CupBannerPhoto, type CupPool } from './cup';
 
 const eq = (v: string) => `eq.${encodeURIComponent(v)}`;
 const num = (v: unknown) => (v == null ? null : Number(v));
@@ -241,8 +241,15 @@ function bannerObjectPath(url: string): string | null {
   return path.startsWith('cup-banners/') ? path : null;
 }
 
+/** Player + category (caption built from history), or free-text caption with both null ("Other"). */
+export type BannerPhotoFields = {
+  player_id: string | null;
+  category: CupBannerCategory | null;
+  caption: string | null;
+};
+
 /** Upload the JPEG, then insert the row. If the insert fails, the uploaded file is removed again. */
-export async function addBannerPhoto(pool: CupPool, jpeg: Blob, caption: string, sortOrder: number): Promise<void> {
+export async function addBannerPhoto(pool: CupPool, jpeg: Blob, fields: BannerPhotoFields, sortOrder: number): Promise<void> {
   const base = getApiBase().replace(/\/functions\/v1\/?$/, '');
   const path = `cup-banners/${encodeURIComponent(pool.season_id)}/${globalThis.crypto.randomUUID()}.jpg`;
   const up = await storageFetch('POST', path, jpeg);
@@ -251,7 +258,7 @@ export async function addBannerPhoto(pool: CupPool, jpeg: Blob, caption: string,
     await restWrite('POST', 'cup_pool_banner_photos?select=id', {
       pool_id: pool.id,
       image_url: `${base}/storage/v1/object/public/${BANNER_BUCKET}/${path}`,
-      caption,
+      ...fields,
       sort_order: sortOrder,
     }, 1);
   } catch (e) {
@@ -260,8 +267,8 @@ export async function addBannerPhoto(pool: CupPool, jpeg: Blob, caption: string,
   }
 }
 
-export function updateBannerCaption(id: string, caption: string): Promise<void> {
-  return restWrite('PATCH', `cup_pool_banner_photos?id=${eq(id)}&select=id`, { caption }, 1);
+export function updateBannerPhoto(id: string, fields: BannerPhotoFields): Promise<void> {
+  return restWrite('PATCH', `cup_pool_banner_photos?id=${eq(id)}&select=id`, fields, 1);
 }
 
 /** Write sort_order = position for every photo whose position changed. */
