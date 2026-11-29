@@ -47,11 +47,21 @@ export async function resizeToJpeg(file: File, maxEdge: number, quality: number)
 }
 
 /**
- * Opens the photo picker and resolves with the resized JPEG. Rejects if the
- * image can't be read or this isn't the web app. (If the picker is dismissed
- * without a choice, nothing fires and the promise simply never settles.)
+ * Opens the photo picker and resolves with the resized JPEG, or null if the
+ * picker was cancelled (where the browser reports it). Rejects if the image
+ * can't be read or this isn't the web app. `onPicked` fires as soon as a file
+ * is chosen (before the resize), so the caller can show a spinner.
+ *
+ * The input is attached to the document for the whole pick: iOS Safari (and
+ * especially the installed PWA) can drop the change event of a detached input,
+ * or collect it while the photo library is open. Both `change` and `input` are
+ * handled, once.
  */
-export function pickAndResizeImage(maxEdge: number, quality: number): Promise<ResizedImage> {
+export function pickAndResizeImage(
+  maxEdge: number,
+  quality: number,
+  onPicked?: () => void,
+): Promise<ResizedImage | null> {
   return new Promise((resolve, reject) => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') {
       reject(new Error('Photo upload works in the web app (windexgolf.com).'));
@@ -60,13 +70,35 @@ export function pickAndResizeImage(maxEdge: number, quality: number): Promise<Re
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = 'image/*';
-    input.onchange = async () => {
+    input.setAttribute('aria-hidden', 'true');
+    input.style.cssText = 'position:fixed;left:-10000px;top:0;width:1px;height:1px;opacity:0;';
+    document.body.appendChild(input);
+    let settled = false;
+    const cleanup = () => input.remove();
+
+    const onFile = async () => {
       const file = input.files?.[0];
-      if (!file) return;
-      const out = await resizeToJpeg(file, maxEdge, quality);
-      if (out) resolve(out);
-      else reject(new Error('Could not read that image.'));
+      if (settled || !file) return;
+      settled = true;
+      onPicked?.();
+      try {
+        const out = await resizeToJpeg(file, maxEdge, quality);
+        if (out) resolve(out);
+        else reject(new Error('Could not read that image. Try a different photo.'));
+      } catch (e) {
+        reject(e instanceof Error ? e : new Error(String(e)));
+      } finally {
+        cleanup();
+      }
     };
+    input.addEventListener('change', onFile);
+    input.addEventListener('input', onFile);
+    input.addEventListener('cancel', () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(null);
+    });
     input.click();
   });
 }
