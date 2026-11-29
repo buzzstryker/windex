@@ -356,7 +356,7 @@ function CreatePoolCard({ season, subjectName, onCreated }: {
       <h2>Create pool · {seasonLabel(season)}</h2>
       <p className="cup-hint">
         Starts as a draft, hidden from players. Stakes use the schema defaults: ATrain Pool $10, parimutuel up to $50 in $1
-        units, finalists keep ≥ $10 on themselves, winner takes all.
+        units, attending players keep at least $10 on themselves, winner takes all.
       </p>
       <div className="cup-field">
         <span className="cup-label">ATrain Pool subject</span>
@@ -654,7 +654,7 @@ function ToteCard({ tote, progress, members, pool, nameOf, onRefresh }: {
         </div>
         <p className="cup-hint">Read-only. Current odds — final odds set at close.</p>
         <table className="cup-table">
-          <thead><tr><th>Finalist</th><th>Total</th><th>%</th><th>Odds</th></tr></thead>
+          <thead><tr><th>Attending</th><th>Total</th><th>%</th><th>Odds</th></tr></thead>
           <tbody>
             {tote.map((t) => (
               <tr key={t.finalist_player_id}>

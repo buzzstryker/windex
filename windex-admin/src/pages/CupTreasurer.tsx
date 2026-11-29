@@ -147,13 +147,13 @@ export function ScratchButton({ pool, finalist, name, isSubject, onDone }: {
         }}
       >
         <p>
-          Only for someone who will not play. A finalist who tees off and withdraws is <b>not</b> scratched.
-          Every bet on {name} is voided and they stop being a finalist; their own bets on others and their ATrain Pool pick stand.
+          Only for someone who will not play. An attending player who tees off and withdraws is <b>not</b> scratched.
+          Every bet on {name} is voided and they are no longer attending; their own bets on others and their ATrain Pool pick stand.
         </p>
         {pool.status === 'closed' && (
           <p>
-            The pool is closed: this reopens, scratches and re-closes in one step. Freed money of other finalists goes
-            on themselves; non-finalists simply owe less. Bettors stay locked out.
+            The pool is closed: this reopens, scratches and re-closes in one step. Freed money of other attending players goes
+            on themselves; players not attending simply owe less. Bettors stay locked out.
           </p>
         )}
         {isSubject && <p><b>{name} is the ATrain Pool subject: the ATrain Pool becomes void and every pick is refunded.</b></p>}
@@ -384,7 +384,7 @@ export function CloseCard({ pool, nameOf, onChanged }: {
       <h2>{pool.status === 'open' ? 'Close betting' : 'Reopen betting'}</h2>
       {pool.status === 'open' ? (
         <>
-          <p className="cup-hint">Bell: {fmtWhen(pool.closes_at)}. Close freezes the odds and auto-places each entered finalist's unplaced balance on themselves.</p>
+          <p className="cup-hint">Bell: {fmtWhen(pool.closes_at)}. Close freezes the odds and auto-places each entered attending player's unplaced balance on themselves.</p>
           <button type="button" className="btn btn-primary cup-btn" onClick={startClose}>Close betting…</button>
         </>
       ) : (
@@ -522,7 +522,7 @@ export function ResultsCard({ pool, finalists, subjectName, nameOf, onPoolSaved,
         <Link to="/cup-champions">Edit on Cup Champions →</Link>
       </div>
       {order.length === 0 ? (
-        <p className="cup-hint">No places recorded for the finalists yet.</p>
+        <p className="cup-hint">No places recorded for the attending players yet.</p>
       ) : (
         <ul className="cup-list">
           {order.map((r) => (

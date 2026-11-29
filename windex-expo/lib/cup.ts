@@ -344,6 +344,26 @@ export function useCupAccess(): CupAccess {
   };
 }
 
+/**
+ * Players never see the word "finalist" — the database's term. Rewrites RAISE
+ * text from the cup RPCs/guards into the UI's word, "attending".
+ */
+export function cupTerms(raw: string): string {
+  return raw
+    .replace(/\bcup_(?:pool_finalists|scratch_finalist): /g, '')
+    .replace(/\badd finalists first\b/i, 'tick who is attending first')
+    .replace(/a finalist is scratched only through cup_scratch_finalist/i, 'use Scratch to take out an attending player')
+    .replace(/finalists can only be added\/removed while the pool is draft/i, 'the attending list can only change while the pool is a draft')
+    .replace(/only is_attending may change/i, 'only attendance may change')
+    .replace(/is not a finalist in this pool/i, 'is not attending this pool')
+    .replace(/finalist-bettor\(s\)/gi, 'attending bettor(s)')
+    .replace(/\bnon-finalists\b/gi, 'players not attending')
+    .replace(/\bscratched finalist\b/gi, 'scratched player')
+    .replace(/\ba finalist\b/gi, 'an attending player')
+    .replace(/\bfinalists\b/gi, 'attending players')
+    .replace(/\bfinalist\b/gi, 'attending player');
+}
+
 /** Database RAISE text → a plain sentence for the bettor. Unknown errors pass through verbatim. */
 export function friendlyCupError(e: unknown, pool?: CupPool | null): string {
   const raw = e instanceof Error ? e.message : String(e);
@@ -353,7 +373,7 @@ export function friendlyCupError(e: unknown, pool?: CupPool | null): string {
   }
   if (/a finalist may stake at most/i.test(raw)) {
     const others = pool ? pool.parimutuel_max_cents - pool.min_self_stake_cents : undefined;
-    return `As a finalist you must keep at least ${dollars(pool?.min_self_stake_cents) || 'the minimum'} on yourself, so at most ${dollars(others) || 'the rest'} can go on other finalists.`;
+    return `As an attending player you must keep at least ${dollars(pool?.min_self_stake_cents) || 'the minimum'} on yourself, so at most ${dollars(others) || 'the rest'} can go on other attending players.`;
   }
   if (/is not open|closed at/i.test(raw)) return 'Betting is closed for this pool.';
   if (/is not a current member|is not you/i.test(raw)) return 'You are not eligible to bet in this pool.';
@@ -364,7 +384,7 @@ export function friendlyCupError(e: unknown, pool?: CupPool | null): string {
   if (/A-Pool is void/i.test(raw)) return 'The ATrain Pool is void — the subject was scratched, so every pick is refunded.';
   if (/is scratched/i.test(raw)) return 'That player was scratched — bets on them are refunded and no new bets are accepted.';
   if (/Sign in first/i.test(raw)) return 'Your session ended. Sign in again.';
-  return raw;
+  return cupTerms(raw);
 }
 
 export function formatDollars(cents: number): string {
