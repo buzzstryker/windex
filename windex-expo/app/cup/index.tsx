@@ -31,6 +31,7 @@ import { getPlayerNames, getStoredAccessToken } from '@/lib/api';
 import {
   friendlyCupError,
   getCupClosedData,
+  getCupBanner,
   getCupFinalists,
   getCupPool,
   getCupProgress,
@@ -40,6 +41,7 @@ import {
   getMyCupPick,
   getMyCupTickets,
   useCupAccess,
+  type CupBannerInfo,
   type CupClosedData,
   type CupFinalist,
   type CupMyPayout,
@@ -74,6 +76,7 @@ export default function CupScreen() {
   const [results, setResults] = useState<CupPoolResults | null>(null);
   const [myPayout, setMyPayout] = useState<CupMyPayout | null>(null);
   const [extraNames, setExtraNames] = useState<Names>(new Map());
+  const [banner, setBanner] = useState<CupBannerInfo | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   const poolRef = useRef<CupPool | null>(null);
@@ -116,7 +119,12 @@ export default function CupScreen() {
       const p = await getCupPool(isSuperAdmin);
       poolRef.current = p;
       setPool(p);
-      if (!p) return;
+      if (!p) {
+        setBanner(null);
+        return;
+      }
+      // Non-blocking: the banner fills in when its lookups finish.
+      void getCupBanner(p).then(setBanner);
       const [f] = await Promise.all([getCupFinalists(p.id), loadLive(p), loadMine(p)]);
       setFinalists(f);
       const isClosed = p.status !== 'open' && p.status !== 'draft';
@@ -242,6 +250,7 @@ export default function CupScreen() {
     body = (
       <CupContent
         isSuperAdmin={isSuperAdmin}
+        banner={banner}
         poolView={{
           pool,
           finalists,

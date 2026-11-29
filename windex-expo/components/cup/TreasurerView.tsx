@@ -56,6 +56,7 @@ import {
   setCupSettlement,
   setSubjectGrossOverride,
   shareText,
+  uploadCupBanner,
   treasurerViewBettor,
   unresolveCupPool,
   venmoLink,
@@ -67,6 +68,7 @@ import {
   type CupSettlementRow,
   type CupWarning,
 } from '@/lib/cupTreasurer';
+import { pickAndResizeImage } from '@/lib/imageResize';
 
 const RED = '#C62828';
 const GREEN = '#2E7D32';
@@ -93,8 +95,8 @@ const TAB_LABEL: Record<Tab, string> = {
 function tabsFor(status: CupPool['status']): Tab[] {
   if (status === 'draft') return ['setup'];
   if (status === 'open') return ['monitor', 'close', 'setup'];
-  if (status === 'closed') return ['results', 'close', 'monitor', 'announce'];
-  if (status === 'resolved' || status === 'settled') return ['settle', 'results', 'announce', 'monitor'];
+  if (status === 'closed') return ['results', 'close', 'monitor', 'announce', 'setup'];
+  if (status === 'resolved' || status === 'settled') return ['settle', 'results', 'announce', 'monitor', 'setup'];
   return [];
 }
 
@@ -273,6 +275,56 @@ function useConfirm(done: (msg: string) => Promise<void>) {
 // Setup: attending checklist (draft), deadlines (draft/open), open betting
 // ---------------------------------------------------------------------------
 
+/** Banner photo: pick (iOS photo library) → resize ≤1600px, JPEG 85 → upload → banner_image_url. Any status. */
+function BannerCard({ pool, done }: { pool: CupPool; done: (msg: string) => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const choose = () => {
+    setErr(null);
+    pickAndResizeImage(1600, 0.85)
+      .then(async (img) => {
+        setBusy(true);
+        try {
+          await uploadCupBanner(pool, img.blob);
+          await done('Banner photo saved');
+        } catch (e) {
+          setErr(errText(e));
+        } finally {
+          setBusy(false);
+        }
+      })
+      .catch((e) => setErr(errText(e)));
+  };
+
+  const remove = async () => {
+    setErr(null);
+    setBusy(true);
+    try {
+      await patchCupPool(pool.id, { banner_image_url: null });
+      await done('Banner removed');
+    } catch (e) {
+      setErr(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card
+      title="Banner photo"
+      hint="Shown at the top of Cup Betting for everyone. Without one, the prior Cup champion's photo is used (if there is one)."
+    >
+      <Text style={s.muted}>{pool.banner_image_url ? 'Custom banner set.' : 'No custom banner.'}</Text>
+      <ErrorLine text={err} />
+      <View style={s.bannerBtns}>
+        <Btn label={pool.banner_image_url ? 'Replace photo…' : 'Choose photo…'} busy={busy} onPress={choose} />
+        {pool.banner_image_url && <Btn label="Remove" tone="secondary" disabled={busy} onPress={remove} />}
+      </View>
+    </Card>
+  );
+}
+
 /** Native date+time picker on the web/PWA (iOS wheel); plain text entry elsewhere. The value is Pacific wall time. */
 function DateTimeField({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled?: boolean }) {
   if (Platform.OS === 'web') {
@@ -368,6 +420,9 @@ function SetupTab({ pool, finalists, memberIds, nameOf, done }: TabProps) {
 
   return (
     <>
+      <BannerCard pool={pool} done={done} />
+      {editableDates && (
+      <>
       <Card
         title={`Attending · ${attendingCount}`}
         hint={isDraft
@@ -415,6 +470,8 @@ function SetupTab({ pool, finalists, memberIds, nameOf, done }: TabProps) {
         <ErrorLine text={dateErr} />
         {editableDates && <Btn label="Save deadlines" busy={saving} disabled={!dirty} onPress={saveDates} />}
       </Card>
+      </>
+      )}
 
       {isDraft && (
         <Card title="Open betting" hint="Players see the pool the moment it opens.">
@@ -1044,4 +1101,5 @@ const s = StyleSheet.create({
   attendOn: { color: GREEN, fontWeight: '700', fontSize: 14 },
   inputOff: { backgroundColor: '#F3F3F3', color: '#777' },
   inputFull: { flex: 0 },
+  bannerBtns: { flexDirection: 'row', gap: 10, marginTop: 4 },
 });
