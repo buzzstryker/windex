@@ -17,7 +17,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/AuthContext';
 import { useGroup } from '@/contexts/GroupContext';
 import { getApiBase, getSupabaseAnonKey } from './config';
-import { ApiError, getStoredAccessToken, listGroupMembers, rpcFetch, type MemberWithPlayer } from './api';
+import { ApiError, getStoredAccessToken, listGroupMembers, rpcFetch, type MemberWithPlayer, getStandings } from './api';
 
 export const WINDEX_CUP_GROUP_ID = '4kKh0sk1QpSvjPE6p8VNKA';
 
@@ -172,21 +172,132 @@ export function getCupFinalists(poolId: string): Promise<CupFinalist[]> {
 
 export type CupBannerInfo = { imageUrl: string | null; caption: string | null };
 
-/** A banner photo (migration 069): shown one per visit, rotating in sort_order. */
+export type CupBannerCategory = 'cup' | 'points' | 'socks';
+
+/**
+ * A banner photo (069/070): shown one per visit, rotating in sort_order. With
+ * player_id + category the caption is built from history (getBannerCaptions);
+ * otherwise `caption` is the free-text caption.
+ */
 export type CupBannerPhoto = {
   id: string;
   pool_id: string;
   image_url: string;
-  caption: string;
+  caption: string | null;
+  player_id: string | null;
+  category: CupBannerCategory | null;
   sort_order: number;
   created_at: string;
 };
 
 export function getCupBannerPhotos(poolId: string): Promise<CupBannerPhoto[]> {
   return restGet<CupBannerPhoto[]>(
-    `cup_pool_banner_photos?pool_id=${eq(poolId)}&select=id,pool_id,image_url,caption,sort_order,created_at` +
+    `cup_pool_banner_photos?pool_id=${eq(poolId)}` +
+      '&select=id,pool_id,image_url,caption,player_id,category,sort_order,created_at' +
       '&order=sort_order.asc,created_at.asc',
   );
+}
+
+const HONOR_LABEL: Record<CupBannerCategory, string> = {
+  cup: 'Cup Champion',
+  points: 'Points Champion',
+  socks: 'Socks',
+};
+
+/**
+ * Years (season end year, ascending) a player won each honor, over the Windex
+ * Cup group's seasons BEFORE the pool's season (so the current pool's season is
+ * excluded). Sources match Previous Seasons (app/group/[id].tsx):
+ *   cup    = championship_results place 1 (co-champions count), else the
+ *            seasons.cup_champion_player_id compat column for a season with no
+ *            place-1 rows;
+ *   points = that season's standings leader (getStandings()[0]); fetched only
+ *            when asked for;
+ *   socks  = championship_results.is_last_place.
+ * Keys are `${player_id}:${category}`.
+ */
+export async function getHonorYears(
+  pool: CupPool,
+  wanted: { player_id: string; category: CupBannerCategory }[],
+): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  if (wanted.length === 0) return out;
+  const [season] = await restGet<{ start_date: string }[]>(`seasons?id=${eq(pool.season_id)}&select=start_date`);
+  if (!season?.start_date) return out;
+  const past = await restGet<{ id: string; end_date: string; cup_champion_player_id: string | null }[]>(
+    `seasons?group_id=${eq(pool.group_id)}&start_date=lt.${encodeURIComponent(season.start_date)}` +
+      '&order=start_date.asc&select=id,end_date,cup_champion_player_id',
+  );
+  const yearOf = new Map(past.map((s) => [s.id, s.end_date.slice(0, 4)]));
+  const rows = await restGet<{ season_id: string; player_id: string; place: number | null; is_last_place: boolean }[]>(
+    `championship_results?group_id=${eq(pool.group_id)}&select=season_id,player_id,place,is_last_place`,
+  );
+  const add = (player: string, cat: CupBannerCategory, seasonId: string) => {
+    const y = yearOf.get(seasonId);
+    if (!y) return;
+    const k = `${player}:${cat}`;
+    const list = out.get(k) ?? [];
+    if (!list.includes(y)) list.push(y);
+    out.set(k, list);
+  };
+  const seasonsWithWinner = new Set<string>();
+  for (const r of rows) {
+    if (!yearOf.has(r.season_id)) continue;
+    if (r.place === 1) {
+      add(r.player_id, 'cup', r.season_id);
+      seasonsWithWinner.add(r.season_id);
+    }
+    if (r.is_last_place) add(r.player_id, 'socks', r.season_id);
+  }
+  for (const s of past) {
+    if (!seasonsWithWinner.has(s.id) && s.cup_champion_player_id) add(s.cup_champion_player_id, 'cup', s.id);
+  }
+  if (wanted.some((w) => w.category === 'points')) {
+    const leaders = await Promise.all(
+      past.map((s) => getStandings(s.id, pool.group_id).then((st) => st[0]?.player_id ?? null).catch(() => null)),
+    );
+    past.forEach((s, i) => {
+      const leader = leaders[i];
+      if (leader) add(leader, 'points', s.id);
+    });
+  }
+  for (const list of out.values()) list.sort();
+  return out;
+}
+
+/**
+ * Caption per banner photo id: "{Cup Champion | Points Champion | Socks} —
+ * {full_name} · {years}" for player+category photos (no " · …" when they have
+ * no such years), else the free-text caption. Never throws: on a lookup
+ * failure the free-text caption (if any) is used.
+ */
+export async function getBannerCaptions(pool: CupPool, photos: CupBannerPhoto[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const p of photos) if (p.caption) out.set(p.id, p.caption);
+  const honored = photos.filter(
+    (p): p is CupBannerPhoto & { player_id: string; category: CupBannerCategory } => !!p.player_id && !!p.category,
+  );
+  if (honored.length === 0) return out;
+  try {
+    const ids = [...new Set(honored.map((p) => p.player_id))];
+    const [years, people] = await Promise.all([
+      getHonorYears(pool, honored),
+      restGet<{ id: string; full_name: string | null; display_name: string }[]>(
+        `players?id=in.(${ids.map((i) => `"${i}"`).join(',')})&select=id,full_name,display_name`,
+      ),
+    ]);
+    const nameBy = new Map(people.map((x) => [x.id, (x.full_name || x.display_name).trim()]));
+    for (const p of honored) {
+      const ys = years.get(`${p.player_id}:${p.category}`) ?? [];
+      out.set(
+        p.id,
+        `${HONOR_LABEL[p.category]} — ${nameBy.get(p.player_id) ?? '—'}` + (ys.length ? ` · ${ys.join(', ')}` : ''),
+      );
+    }
+  } catch {
+    /* keep free-text captions */
+  }
+  return out;
 }
 
 /**

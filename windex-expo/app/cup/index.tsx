@@ -31,6 +31,7 @@ import { getPlayerNames, getStoredAccessToken } from '@/lib/api';
 import {
   friendlyCupError,
   getCupClosedData,
+  getBannerCaptions,
   getCupBannerPhotos,
   getCupChampionBanner,
   getCupFinalists,
@@ -81,6 +82,7 @@ export default function CupScreen() {
   const [extraNames, setExtraNames] = useState<Names>(new Map());
   const [bannerPhotos, setBannerPhotos] = useState<CupBannerPhoto[]>([]);
   const [championBanner, setChampionBanner] = useState<CupBannerInfo | null>(null);
+  const [bannerCaptions, setBannerCaptions] = useState<Map<string, string>>(new Map());
   // Rotation: one slot per mount of this screen (per pool), so a refresh or a
   // Realtime reload never advances it; the next visit does.
   const bannerSlots = useRef<Map<string, number>>(new Map());
@@ -111,8 +113,8 @@ export default function CupScreen() {
       bannerSlots.current.set(pool.id, slot);
     }
     const photo = bannerPhotos[slot % bannerPhotos.length];
-    return { imageUrl: photo.image_url, caption: photo.caption };
-  }, [pool, bannerPhotos, championBanner]);
+    return { imageUrl: photo.image_url, caption: bannerCaptions.get(photo.id) ?? photo.caption };
+  }, [pool, bannerPhotos, bannerCaptions, championBanner]);
 
   const loadMine = useCallback(async (p: CupPool) => {
     if (!myPlayerId) {
@@ -147,7 +149,12 @@ export default function CupScreen() {
         .catch(() => [] as CupBannerPhoto[])
         .then(async (photos) => {
           setBannerPhotos(photos);
-          setChampionBanner(photos.length ? null : await getCupChampionBanner(p));
+          const [captions, champ] = await Promise.all([
+            getBannerCaptions(p, photos),
+            photos.length ? Promise.resolve(null) : getCupChampionBanner(p),
+          ]);
+          setBannerCaptions(captions);
+          setChampionBanner(champ);
         });
       const [f] = await Promise.all([getCupFinalists(p.id), loadLive(p), loadMine(p)]);
       setFinalists(f);
@@ -302,6 +309,7 @@ export default function CupScreen() {
           myIds: myPlayerIds,
           memberIds: access.members.map((m) => m.player_id),
           bannerPhotos,
+          bannerCaptions,
           nameOf,
           subjectName: subjectFirstName,
           onPoolChanged: loadAll,
