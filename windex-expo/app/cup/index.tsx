@@ -33,14 +33,18 @@ import {
   getCupFinalists,
   getCupPool,
   getCupProgress,
+  getCupResults,
   getCupTote,
+  getMyCupPayout,
   getMyCupPick,
   getMyCupTickets,
   useCupAccess,
   type CupClosedData,
   type CupFinalist,
+  type CupMyPayout,
   type CupPick,
   type CupPool,
+  type CupPoolResults,
   type CupProgressRow,
   type CupTicket,
   type CupToteRow,
@@ -66,6 +70,8 @@ export default function CupScreen() {
   const [myTickets, setMyTickets] = useState<CupTicket[]>([]);
   const [myPick, setMyPick] = useState<CupPick | null>(null);
   const [closed, setClosed] = useState<CupClosedData | null>(null);
+  const [results, setResults] = useState<CupPoolResults | null>(null);
+  const [myPayout, setMyPayout] = useState<CupMyPayout | null>(null);
   const [extraNames, setExtraNames] = useState<Names>(new Map());
   const [now, setNow] = useState(() => Date.now());
 
@@ -113,9 +119,22 @@ export default function CupScreen() {
       const [f] = await Promise.all([getCupFinalists(p.id), loadLive(p), loadMine(p)]);
       setFinalists(f);
       const isClosed = p.status !== 'open' && p.status !== 'draft';
-      const c = isClosed ? await getCupClosedData(p.id) : null;
+      const isResolved = p.status === 'resolved' || p.status === 'settled';
+      const [c, r, mp] = await Promise.all([
+        isClosed ? getCupClosedData(p.id) : Promise.resolve(null),
+        isResolved ? getCupResults(p.id) : Promise.resolve(null),
+        isResolved && myPlayerId ? getMyCupPayout(p.id, myPlayerId) : Promise.resolve(null),
+      ]);
       setClosed(c);
-      const ids = [p.subject_player_id, ...f.map((x) => x.player_id), ...(c?.entries.map((e) => e.player_id) ?? [])];
+      setResults(r);
+      setMyPayout(mp);
+      const ids = [
+        p.subject_player_id,
+        ...f.map((x) => x.player_id),
+        ...(c?.entries.map((e) => e.player_id) ?? []),
+        ...(r?.apool_winner_ids ?? []),
+        ...(r?.cup_winners.map((w) => w.player_id) ?? []),
+      ];
       const looked = await getPlayerNames(ids);
       setExtraNames(new Map([...looked].map(([id, n]) => [
         id,
@@ -124,7 +143,7 @@ export default function CupScreen() {
     } catch (e) {
       setLoadError(friendlyCupError(e));
     }
-  }, [isSuperAdmin, loadLive, loadMine]);
+  }, [isSuperAdmin, loadLive, loadMine, myPlayerId]);
 
   useEffect(() => {
     if (access.loading) return;
@@ -227,6 +246,8 @@ export default function CupScreen() {
         myTickets={myTickets}
         myPick={myPick}
         closed={closed}
+        results={results}
+        myPayout={myPayout}
         members={access.members.map((m) => m.player_id)}
         myPlayerId={myPlayerId}
         nameOf={nameOf}
