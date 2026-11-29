@@ -161,34 +161,101 @@ export function saveFinishingOrder(seasonId: string, rows: CupChampRow[]): Promi
   });
 }
 
-/** cup_pools.subject_gross_override (RLS: super admin; frozen by the guard once resolved). */
-export async function setSubjectGrossOverride(poolId: string, gross: number | null): Promise<void> {
+/** PostgREST write as the signed-in user; requires `expectRows` rows back so an RLS no-op never reads as success. */
+async function restWrite(method: 'PATCH' | 'POST' | 'DELETE', path: string, body: unknown, expectRows: number): Promise<void> {
   const base = getApiBase().replace(/\/functions\/v1\/?$/, '');
   const token = await getStoredAccessToken();
   if (!token) throw new ApiError(401, 'Sign in first');
-  const res = await fetch(`${base}/rest/v1/cup_pools?id=${eq(poolId)}&select=id`, {
-    method: 'PATCH',
+  const res = await fetch(`${base}/rest/v1/${path}`, {
+    method,
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
       apikey: getSupabaseAnonKey() || token,
       Prefer: 'return=representation',
     },
-    body: JSON.stringify({ subject_gross_override: gross }),
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
   if (!res.ok) {
     let msg = text;
     try {
-      const j = JSON.parse(text) as { message?: string };
-      if (j?.message) msg = j.message;
+      const j = JSON.parse(text) as { message?: string; details?: string };
+      if (j?.message) msg = j.details ? `${j.message} — ${j.details}` : j.message;
     } catch {
       /* keep text */
     }
     throw new ApiError(res.status, msg);
   }
   const rows = text ? (JSON.parse(text) as unknown[]) : [];
-  if (rows.length !== 1) throw new ApiError(403, 'Save had no effect (are you signed in as the treasurer?).');
+  if (rows.length !== expectRows) throw new ApiError(403, 'Save had no effect (are you signed in as the treasurer?).');
+}
+
+export type CupPoolPatch = Partial<Pick<CupPool, 'soft_deadline_at' | 'soft_deadline_cents' | 'closes_at' | 'subject_gross_override'>>;
+
+/** cup_pools PATCH (RLS: super admin). The guard trigger freezes stakes / soft-deadline amount once open. */
+export function patchCupPool(poolId: string, patch: CupPoolPatch): Promise<void> {
+  return restWrite('PATCH', `cup_pools?id=${eq(poolId)}&select=id`, patch, 1);
+}
+
+/** cup_pools.subject_gross_override (frozen by the guard once resolved). */
+export function setSubjectGrossOverride(poolId: string, gross: number | null): Promise<void> {
+  return patchCupPool(poolId, { subject_gross_override: gross });
+}
+
+/** Attending = a cup_pool_finalists row with is_attending = true (draft only; the guard locks the list once open). */
+export function addAttending(poolId: string, playerId: string): Promise<void> {
+  return restWrite('POST', 'cup_pool_finalists?select=player_id', { pool_id: poolId, player_id: playerId, is_attending: true }, 1);
+}
+export function removeAttending(poolId: string, playerId: string): Promise<void> {
+  return restWrite('DELETE', `cup_pool_finalists?pool_id=${eq(poolId)}&player_id=${eq(playerId)}&select=player_id`, undefined, 1);
+}
+
+export const openCupPool = (poolId: string) => rpcFetch<void>('cup_open_pool', { p_pool_id: poolId });
+
+// ---- Pacific time (the final is in California; phones may be elsewhere) ----
+
+const PT = 'America/Los_Angeles';
+function ptParts(ms: number): Record<string, number> {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: PT, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+  }).formatToParts(new Date(ms));
+  const o: Record<string, number> = {};
+  for (const p of parts) if (p.type !== 'literal') o[p.type] = Number(p.value);
+  return o;
+}
+
+/** ISO → 'YYYY-MM-DDTHH:mm' as Pacific wall-clock time ('' for null). */
+export function isoToPacificInput(iso: string | null): string {
+  if (!iso) return '';
+  const p = ptParts(new Date(iso).getTime());
+  const z = (n: number) => String(n).padStart(2, '0');
+  return `${p.year}-${z(p.month)}-${z(p.day)}T${z(p.hour)}:${z(p.minute)}`;
+}
+
+/** 'YYYY-MM-DDTHH:mm' (or 'YYYY-MM-DD HH:mm') read as Pacific wall-clock time → ISO. null when blank; throws when unreadable. */
+export function pacificInputToIso(v: string): string | null {
+  const t = v.trim();
+  if (!t) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})$/.exec(t);
+  if (!m) throw new Error('Use YYYY-MM-DD HH:MM (24-hour, Pacific).');
+  const [y, mo, d, h, mi] = m.slice(1).map(Number);
+  const wall = Date.UTC(y, mo - 1, d, h, mi);
+  let utc = wall;
+  for (let i = 0; i < 2; i++) {
+    const p = ptParts(utc);
+    const shown = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
+    utc += wall - shown;
+  }
+  return new Date(utc).toISOString();
+}
+
+/** "Fri Dec 5, 9:00 PM PT" */
+export function formatPacific(iso: string | null): string {
+  if (!iso) return 'not set';
+  return `${new Date(iso).toLocaleString('en-US', {
+    timeZone: PT, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  })} PT`;
 }
 
 // ---- Settlement links + announcements ---------------------------------------

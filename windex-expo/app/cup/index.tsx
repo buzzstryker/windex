@@ -267,6 +267,7 @@ export default function CupScreen() {
           progress,
           closed,
           myIds: myPlayerIds,
+          memberIds: access.members.map((m) => m.player_id),
           nameOf,
           subjectName: subjectFirstName,
           onPoolChanged: loadAll,
