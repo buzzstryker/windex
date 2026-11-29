@@ -40,12 +40,20 @@ export interface CupPool {
   soft_deadline_at: string | null;
   soft_deadline_cents: number | null;
   closes_at: string | null;
+  subject_gross_override: number | null;
+  times_closed: number;
   opened_at: string | null;
   closed_at: string | null;
   created_at: string;
 }
 
-export interface CupFinalist { pool_id: string; player_id: string; is_attending: boolean }
+export interface CupFinalist {
+  pool_id: string;
+  player_id: string;
+  is_attending: boolean;
+  /** Set by cup_scratch_finalist (migration 066). */
+  scratched_at: string | null;
+}
 export interface CupToteRow {
   finalist_player_id: string;
   total_cents: number;
@@ -85,7 +93,8 @@ const eq = (v: string) => `eq.${encodeURIComponent(v)}`;
 
 const POOL_COLUMNS =
   'id,group_id,season_id,subject_player_id,status,apool_stake_cents,parimutuel_max_cents,unit_cents,' +
-  'min_self_stake_cents,soft_deadline_at,soft_deadline_cents,closes_at,opened_at,closed_at,created_at';
+  'min_self_stake_cents,soft_deadline_at,soft_deadline_cents,closes_at,subject_gross_override,times_closed,' +
+  'opened_at,closed_at,created_at';
 
 export async function listCupPools(): Promise<CupPool[]> {
   const res = await fetch(rest(`cup_pools?group_id=${eq(WINDEX_CUP_GROUP_ID)}&select=${POOL_COLUMNS}&order=created_at.desc`), {
@@ -114,7 +123,9 @@ export async function createCupPool(input: CreateCupPoolInput): Promise<CupPool>
   return rows[0];
 }
 
-export type CupPoolPatch = Partial<Pick<CupPool, 'soft_deadline_at' | 'soft_deadline_cents' | 'closes_at'>>;
+export type CupPoolPatch = Partial<
+  Pick<CupPool, 'soft_deadline_at' | 'soft_deadline_cents' | 'closes_at' | 'subject_gross_override'>
+>;
 
 /** PATCH and require exactly one row back, so an RLS no-op never reads as "saved". */
 export async function updateCupPool(poolId: string, patch: CupPoolPatch): Promise<CupPool> {
@@ -138,7 +149,7 @@ export async function deleteDraftCupPool(poolId: string): Promise<void> {
 }
 
 export async function listFinalists(poolId: string): Promise<CupFinalist[]> {
-  const res = await fetch(rest(`cup_pool_finalists?pool_id=${eq(poolId)}&select=pool_id,player_id,is_attending`), {
+  const res = await fetch(rest(`cup_pool_finalists?pool_id=${eq(poolId)}&select=pool_id,player_id,is_attending,scratched_at`), {
     headers: readHeaders(),
   });
   return parse<CupFinalist[]>(res);
@@ -220,4 +231,142 @@ export async function getPlayerLabels(ids: string[]): Promise<Map<string, CupMem
   });
   const rows = await parse<{ id: string; display_name: string; full_name: string | null }[]>(res);
   return new Map(rows.map((r) => [r.id, { player_id: r.id, display_name: r.display_name, full_name: r.full_name }]));
+}
+
+// ---------------------------------------------------------------------------
+// Release 2: live monitor, close / reopen, scratch, resolve, settlement.
+// Every call is an RPC; the database enforces the treasurer rules and audits.
+// ---------------------------------------------------------------------------
+
+async function rpc<T>(name: string, body: Record<string, unknown>, write = true): Promise<T> {
+  const res = await fetch(rest(`rpc/${name}`), {
+    method: 'POST',
+    headers: write ? writeHeaders() : readHeaders(),
+    body: JSON.stringify(body),
+  });
+  return parse<T>(res);
+}
+
+/** Player rows owned by the signed-in user (the treasurer's own entries; excluded from treasurer pickers). */
+export async function getMyPlayerIds(): Promise<string[]> {
+  const token = getAuthToken();
+  if (!token) return [];
+  let sub: string | null = null;
+  try {
+    sub = (JSON.parse(atob(token.split('.')[1])) as { sub?: string }).sub ?? null;
+  } catch {
+    sub = null;
+  }
+  if (!sub) return [];
+  const res = await fetch(rest(`players?user_id=${eq(sub)}&select=id`), { headers: readHeaders() });
+  return (await parse<{ id: string }[]>(res)).map((r) => r.id);
+}
+
+export interface CupAuditRow {
+  id: number;
+  actor: string | null;
+  action: string;
+  target_player_id: string | null;
+  details: Record<string, unknown>;
+  /** NULL until the pool is closed. */
+  sealed_details: Record<string, unknown> | null;
+  created_at: string;
+}
+export const getCupAudit = (poolId: string) => rpc<CupAuditRow[]>('get_cup_audit', { p_pool_id: poolId }, false);
+
+export interface CupWarning { kind: string; player_id: string }
+export const getCupCloseWarnings = (poolId: string) => rpc<CupWarning[]>('cup_close_warnings', { p_pool_id: poolId });
+
+export interface CupBettorViewRow {
+  kind: 'ticket' | 'pick';
+  ticket_id: string | null;
+  finalist_player_id: string | null;
+  amount_cents: number | null;
+  is_auto: boolean | null;
+  correction_of: string | null;
+  predicted_gross: number | null;
+  is_proxy: boolean | null;
+  created_at: string;
+}
+export const treasurerViewBettor = (poolId: string, playerId: string, reason: string) =>
+  rpc<CupBettorViewRow[]>('cup_treasurer_view_bettor', { p_pool_id: poolId, p_player_id: playerId, p_reason: reason });
+
+export const voidCupTicket = (ticketId: string, reason: string) =>
+  rpc<string>('cup_void_ticket', { p_ticket_id: ticketId, p_reason: reason });
+
+export const proxyCupPick = (poolId: string, playerId: string, gross: number, reason: string) =>
+  rpc<void>('cup_proxy_pick', { p_pool_id: poolId, p_player_id: playerId, p_predicted_gross: gross, p_reason: reason });
+
+export const scratchCupFinalist = (poolId: string, playerId: string, reason: string) =>
+  rpc<Record<string, unknown>>('cup_scratch_finalist', { p_pool_id: poolId, p_player_id: playerId, p_reason: reason });
+
+export const closeCupPool = (poolId: string) => rpc<Record<string, unknown>>('cup_close_pool', { p_pool_id: poolId });
+export const reopenCupPool = (poolId: string, reason: string) =>
+  rpc<Record<string, unknown>>('cup_reopen_pool', { p_pool_id: poolId, p_reason: reason });
+
+export interface CupPayoutPreviewRow {
+  player_id: string;
+  apool_payout_cents: number;
+  parimutuel_payout_cents: number;
+  owed_cents: number;
+  net_cents: number;
+  is_apool_winner: boolean;
+}
+export async function previewCupPayouts(poolId: string): Promise<CupPayoutPreviewRow[]> {
+  const rows = (await rpc<CupPayoutPreviewRow[]>('cup_preview_payouts', { p_pool_id: poolId })) ?? [];
+  return rows.map((r) => ({
+    ...r,
+    apool_payout_cents: Number(r.apool_payout_cents),
+    parimutuel_payout_cents: Number(r.parimutuel_payout_cents),
+    owed_cents: Number(r.owed_cents),
+    net_cents: Number(r.net_cents),
+  }));
+}
+export const resolveCupPool = (poolId: string) => rpc<Record<string, unknown>>('cup_resolve_pool', { p_pool_id: poolId });
+export const unresolveCupPool = (poolId: string, reason: string) =>
+  rpc<void>('cup_unresolve_pool', { p_pool_id: poolId, p_reason: reason });
+
+export interface CupSettlementRow {
+  player_id: string;
+  display_name: string | null;
+  venmo_handle: string | null;
+  apool_payout_cents: number;
+  parimutuel_payout_cents: number;
+  owed_cents: number;
+  net_cents: number;
+  settlement_status: 'pending' | 'done';
+  done_at: string | null;
+}
+export async function getCupSettlement(poolId: string): Promise<CupSettlementRow[]> {
+  const rows = (await rpc<CupSettlementRow[]>('get_cup_settlement', { p_pool_id: poolId })) ?? [];
+  return rows.map((r) => ({
+    ...r,
+    apool_payout_cents: Number(r.apool_payout_cents),
+    parimutuel_payout_cents: Number(r.parimutuel_payout_cents),
+    owed_cents: Number(r.owed_cents),
+    net_cents: Number(r.net_cents),
+  }));
+}
+export const setCupSettlement = (poolId: string, playerId: string, done: boolean) =>
+  rpc<string>('cup_set_settlement', { p_pool_id: poolId, p_player_id: playerId, p_done: done });
+
+export interface CupChampionshipRow { player_id: string; place: number | null; gross_score: number | null }
+/** Finishing order + gross straight from championship_results (read-only here; edited on /cup-champions). */
+export async function getCupChampionshipRows(seasonId: string): Promise<CupChampionshipRow[]> {
+  const res = await fetch(
+    rest(`championship_results?season_id=${eq(seasonId)}&select=player_id,place,gross_score&order=place.asc.nullslast`),
+    { headers: readHeaders() },
+  );
+  const rows = await parse<CupChampionshipRow[]>(res);
+  return rows.map((r) => ({ ...r, gross_score: r.gross_score == null ? null : Number(r.gross_score) }));
+}
+
+/** Venmo link: txn=pay when the treasurer pays the player (net > 0), charge when requesting (net < 0). */
+export function venmoLink(handle: string, netCents: number): string {
+  const txn = netCents > 0 ? 'pay' : 'charge';
+  const amount = (Math.abs(netCents) / 100).toFixed(2);
+  return (
+    `https://venmo.com/${encodeURIComponent(handle.trim().replace(/^@/, ''))}?txn=${txn}&amount=${amount}` +
+    '&note=Windex%20Cup%202026%20-%20A-Pool%20%2B%20Parimutuel'
+  );
 }
