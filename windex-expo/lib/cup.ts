@@ -345,7 +345,7 @@ export function useCupAccess(): CupAccess {
 }
 
 /**
- * Players never see the word "finalist" — the database's term. Rewrites RAISE
+ * Players never see "finalist" or "A-Pool" — the database's terms. Rewrites RAISE
  * text from the cup RPCs/guards into the UI's word, "attending".
  */
 export function cupTerms(raw: string): string {
@@ -361,7 +361,8 @@ export function cupTerms(raw: string): string {
     .replace(/\bscratched finalist\b/gi, 'scratched player')
     .replace(/\ba finalist\b/gi, 'an attending player')
     .replace(/\bfinalists\b/gi, 'attending players')
-    .replace(/\bfinalist\b/gi, 'attending player');
+    .replace(/\bfinalist\b/gi, 'attending player')
+    .replace(/\bA-Pool\b/g, 'ATrain Pool');
 }
 
 /** Database RAISE text → a plain sentence for the bettor. Unknown errors pass through verbatim. */
