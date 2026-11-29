@@ -288,7 +288,6 @@ function ParimutuelCard({
                 <Text style={cupStyles.finalistName}>
                   {nameOf(f.player_id)}
                   {f.player_id === myPlayerId ? ' (you)' : ''}
-                  {f.is_attending ? '' : ' · not attending'}
                 </Text>
                 <Text style={cupStyles.finalistMeta}>
                   {formatDollars(t?.total_cents ?? 0)} · {formatPct(t?.implied_pct ?? null)} · {formatOdds(t?.odds_to_one ?? null)}
