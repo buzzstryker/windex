@@ -32,7 +32,7 @@ windex-api/
 - No domain logic in function bodies or in migrations beyond DDL.
 - Prefer shared-golf-types for types used by app and API.
 - Migrations: clear names; RLS in dedicated migration or with schema.
-- **Exception — Windex Cup betting payout logic lives in SQL by design** (migrations 063–066: `_cup_close_core`, `cup_scratch_finalist`, `_cup_compute_payouts`, `_cup_resolve_core`). Auto-placement, the closing snapshot and payout resolution must each run in one database transaction with the guard triggers and zero-sum checks, so they are SECURITY DEFINER plpgsql functions rather than `src/services` code. Same precedent as 047 / 050 / 060. Tests: `tests/cup_pool/run.sh`.
+- **Exception — Windex Cup betting payout logic lives in SQL by design** (migrations 063–067: `_cup_close_core`, `cup_scratch_finalist`, `_cup_compute_payouts`, `_cup_resolve_core`). Auto-placement, the closing snapshot and payout resolution must each run in one database transaction with the guard triggers and zero-sum checks, so they are SECURITY DEFINER plpgsql functions rather than `src/services` code. Same precedent as 047 / 050 / 060. Tests: `tests/cup_pool/run.sh`.
 
 ## Supabase CLI
 
