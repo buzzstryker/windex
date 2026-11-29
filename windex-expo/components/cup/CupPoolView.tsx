@@ -59,15 +59,12 @@ export function PoolView(props: PoolViewProps) {
   const pastBell = !!pool.closes_at && new Date(pool.closes_at).getTime() <= props.now;
   const canBet = isOpen && !pastBell && !!myPlayerId;
 
+  const resolved = (pool.status === 'resolved' || pool.status === 'settled') && !!props.results;
+  const showClosed = isClosedish && !!props.closed;
+
+  // Order: banners, deadlines, Cup Parimutuel, then the ATrain Pool (hero + pick).
   return (
     <>
-      {/* Anchored to the top so the crop never cuts off the subject's head. */}
-      <Image source={require('@/assets/images/apool-hero.jpg')} style={cupStyles.hero} contentFit="cover" contentPosition="top" />
-      <View style={cupStyles.titleBlock}>
-        <Text style={cupStyles.title}>ATrain Pool</Text>
-        <Text style={cupStyles.subtitle}>Closest to {subjectFirstName}&apos;s gross wins the pot.</Text>
-      </View>
-
       {pool.status === 'draft' && (
         <Banner tone="warn" text="Draft — hidden from players. Open it from Treasurer → Setup when it's ready." />
       )}
@@ -82,19 +79,24 @@ export function PoolView(props: PoolViewProps) {
 
       {!isClosedish && <Deadlines pool={pool} now={props.now} />}
 
-      {(pool.status === 'resolved' || pool.status === 'settled') && props.results && (
-        <ResolvedSummary {...props} results={props.results} />
-      )}
-
-      {isClosedish && props.closed ? (
-        <ClosedResults closed={props.closed} finalists={props.finalists} nameOf={props.nameOf} />
+      {resolved && <ResolvedSummary {...props} results={props.results!} part="parimutuel" />}
+      {showClosed ? (
+        <ClosedResults closed={props.closed!} finalists={props.finalists} nameOf={props.nameOf} />
       ) : (
         <>
-          <APoolCard {...props} canBet={canBet} />
           <ParimutuelCard {...props} canBet={canBet} />
           <ProgressBoard {...props} />
         </>
       )}
+
+      {/* Anchored to the top so the crop never cuts off the subject's head. */}
+      <Image source={require('@/assets/images/apool-hero.jpg')} style={[cupStyles.hero, cupStyles.heroSection]} contentFit="cover" contentPosition="top" />
+      <View style={cupStyles.titleBlock}>
+        <Text style={cupStyles.title}>ATrain Pool</Text>
+        <Text style={cupStyles.subtitle}>Closest to {subjectFirstName}&apos;s gross wins the pot.</Text>
+      </View>
+      {resolved && <ResolvedSummary {...props} results={props.results!} part="apool" />}
+      {!showClosed && <APoolCard {...props} canBet={canBet} />}
     </>
   );
 }
@@ -423,14 +425,17 @@ function ClosedResults({ closed, finalists, nameOf }: {
   );
 }
 
-function ResolvedSummary({ pool, finalists, results, myPayout, myPlayerId, nameOf, subjectFirstName }: PoolViewProps & {
+/** part 'parimutuel': Cup winner + your results; part 'apool': the ATrain Pool result. */
+function ResolvedSummary({ pool, finalists, results, myPayout, myPlayerId, nameOf, subjectFirstName, part }: PoolViewProps & {
   results: CupPoolResults;
+  part: 'parimutuel' | 'apool';
 }) {
   const names = (ids: string[]) => ids.map(nameOf).join(', ');
   const apoolVoid = isApoolVoid(pool, finalists);
   const net = myPayout?.net_cents ?? 0;
   return (
     <>
+      {part === 'parimutuel' && (
       <View style={cupStyles.card}>
         <Text style={cupStyles.cardTitle}>Cup winner</Text>
         {results.cup_winners.length === 0 ? (
@@ -444,8 +449,9 @@ function ResolvedSummary({ pool, finalists, results, myPayout, myPlayerId, nameO
           ))
         )}
       </View>
+      )}
 
-      {pool.apool_stake_cents > 0 && (
+      {part === 'apool' && pool.apool_stake_cents > 0 && (
         <View style={cupStyles.card}>
           <Text style={cupStyles.cardTitle}>ATrain Pool</Text>
           {apoolVoid || results.apool_pot_cents === 0 ? (
@@ -467,7 +473,7 @@ function ResolvedSummary({ pool, finalists, results, myPayout, myPlayerId, nameO
         </View>
       )}
 
-      {myPlayerId && (
+      {part === 'parimutuel' && myPlayerId && (
         <View style={cupStyles.card}>
           <Text style={cupStyles.cardTitle}>Your results</Text>
           {!myPayout ? (
@@ -547,6 +553,7 @@ export const cupStyles = StyleSheet.create({
   errorText: { color: '#C62828', fontSize: 14 },
 
   hero: { width: '100%', height: 210, backgroundColor: '#DDD' },
+  heroSection: { marginTop: 20 },
   titleBlock: { paddingHorizontal: 16, paddingTop: 14 },
   title: { fontSize: 26, fontWeight: '800', color: '#1A1A1A' },
   subtitle: { fontSize: 15, color: '#444', marginTop: 2 },
