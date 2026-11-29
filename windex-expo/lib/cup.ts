@@ -230,7 +230,8 @@ export function currentCupMembers(members: MemberWithPlayer[]): MemberWithPlayer
 
 export type CupAccess = {
   loading: boolean;
-  /** May open the cup screen: a current Windex Cup member, or a super admin. */
+  /** May open the cup screen: a super admin always; a current Windex Cup member
+   *  only once a pool is past draft (open / closed / resolved / settled). */
   canView: boolean;
   /** The caller's own players row in the Windex Cup group (null = cannot bet). */
   myPlayerId: string | null;
@@ -238,23 +239,32 @@ export type CupAccess = {
 };
 
 /**
- * Drawer gate + bettor identity. One members read, cached for five minutes, so
- * opening the drawer repeatedly does not refetch.
+ * Drawer gate + bettor identity (also guards the app/cup route). Super admins
+ * always pass; members pass only while a non-draft pool exists, so nothing
+ * shows to players before the treasurer opens betting. Both reads are cached
+ * for five minutes so opening the drawer repeatedly does not refetch.
  */
 export function useCupAccess(): CupAccess {
   const { signedIn, userId } = useAuth();
   const { isSuperAdmin, myPlayerIds } = useGroup();
+  const enabled = signedIn && !!userId;
   const q = useQuery({
     queryKey: ['cupMembers', userId],
     queryFn: () => listGroupMembers(WINDEX_CUP_GROUP_ID),
-    enabled: signedIn && !!userId,
+    enabled,
+    staleTime: 5 * 60 * 1000,
+  });
+  const live = useQuery({
+    queryKey: ['cupLivePool', userId],
+    queryFn: async () => (await getCupPool(false)) !== null,
+    enabled: enabled && !isSuperAdmin,
     staleTime: 5 * 60 * 1000,
   });
   const members = currentCupMembers(q.data ?? []);
   const mine = members.find((m) => myPlayerIds.includes(m.player_id)) ?? null;
   return {
-    loading: q.isLoading,
-    canView: isSuperAdmin || mine !== null,
+    loading: q.isLoading || (!isSuperAdmin && live.isLoading),
+    canView: isSuperAdmin || (mine !== null && live.data === true),
     myPlayerId: mine?.player_id ?? null,
     members,
   };
