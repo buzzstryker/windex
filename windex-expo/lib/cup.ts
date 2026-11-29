@@ -36,6 +36,8 @@ export type CupPool = {
   soft_deadline_at: string | null;
   soft_deadline_cents: number | null;
   closes_at: string | null;
+  subject_gross_override: number | null;
+  times_closed: number;
   opened_at: string | null;
   closed_at: string | null;
   created_at: string;
@@ -117,10 +119,11 @@ export type CupCloseOdds = {
 
 const POOL_COLUMNS =
   'id,group_id,season_id,subject_player_id,status,apool_stake_cents,parimutuel_max_cents,unit_cents,' +
-  'min_self_stake_cents,soft_deadline_at,soft_deadline_cents,closes_at,opened_at,closed_at,created_at';
+  'min_self_stake_cents,soft_deadline_at,soft_deadline_cents,closes_at,subject_gross_override,times_closed,' +
+  'opened_at,closed_at,created_at';
 
 /** GET a PostgREST path as the signed-in user. Throws ApiError on failure. */
-async function restGet<T>(path: string): Promise<T> {
+export async function restGet<T>(path: string): Promise<T> {
   const base = getApiBase().replace(/\/functions\/v1\/?$/, '');
   if (!base) throw new ApiError(0, 'Supabase URL is not configured');
   const token = await getStoredAccessToken();

@@ -24,7 +24,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ErrorCard, Notice, OLIVE, PoolView } from '@/components/cup/CupPoolView';
+import { ErrorCard, Notice, OLIVE } from '@/components/cup/CupPoolView';
+import { CupContent } from '@/components/cup/CupContent';
 import { useGroup } from '@/contexts/GroupContext';
 import { getPlayerNames, getStoredAccessToken } from '@/lib/api';
 import {
@@ -57,7 +58,7 @@ type Names = Map<string, { display: string; first: string }>;
 export default function CupScreen() {
   const insets = useSafeAreaInsets();
   const goBack = useSafeBack();
-  const { isSuperAdmin } = useGroup();
+  const { isSuperAdmin, myPlayerIds } = useGroup();
   const access = useCupAccess();
 
   const [loading, setLoading] = useState(true);
@@ -237,24 +238,38 @@ export default function CupScreen() {
   } else if (!pool) {
     body = <Notice text="No Cup betting pool is open yet. Check back once the treasurer opens it." />;
   } else {
+    const subjectFirstName = names.get(pool.subject_player_id)?.first ?? 'the subject';
     body = (
-      <PoolView
-        pool={pool}
-        finalists={finalists}
-        tote={tote}
-        progress={progress}
-        myTickets={myTickets}
-        myPick={myPick}
-        closed={closed}
-        results={results}
-        myPayout={myPayout}
-        members={access.members.map((m) => m.player_id)}
-        myPlayerId={myPlayerId}
-        nameOf={nameOf}
-        subjectFirstName={names.get(pool.subject_player_id)?.first ?? 'the subject'}
-        now={now}
-        onChanged={async () => {
-          await Promise.all([loadMine(pool), loadLive(pool)]);
+      <CupContent
+        isSuperAdmin={isSuperAdmin}
+        poolView={{
+          pool,
+          finalists,
+          tote,
+          progress,
+          myTickets,
+          myPick,
+          closed,
+          results,
+          myPayout,
+          members: access.members.map((m) => m.player_id),
+          myPlayerId,
+          nameOf,
+          subjectFirstName,
+          now,
+          onChanged: async () => {
+            await Promise.all([loadMine(pool), loadLive(pool)]);
+          },
+        }}
+        treasurer={{
+          pool,
+          finalists,
+          progress,
+          closed,
+          myIds: myPlayerIds,
+          nameOf,
+          subjectName: subjectFirstName,
+          onPoolChanged: loadAll,
         }}
       />
     );
