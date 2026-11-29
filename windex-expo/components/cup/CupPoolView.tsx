@@ -4,7 +4,8 @@
  * access gate live in app/cup/index.tsx.
  */
 import { useState } from 'react';
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image } from 'expo-image';
+import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import {
   formatCountdown,
@@ -54,7 +55,8 @@ export function PoolView(props: PoolViewProps) {
 
   return (
     <>
-      <Image source={require('@/assets/images/apool-hero.jpg')} style={cupStyles.hero} resizeMode="cover" />
+      {/* Anchored to the top so the crop never cuts off the subject's head. */}
+      <Image source={require('@/assets/images/apool-hero.jpg')} style={cupStyles.hero} contentFit="cover" contentPosition="top" />
       <View style={cupStyles.titleBlock}>
         <Text style={cupStyles.title}>A-Pool</Text>
         <Text style={cupStyles.subtitle}>Closest to {subjectFirstName}&apos;s gross wins the pot.</Text>
