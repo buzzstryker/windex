@@ -69,7 +69,7 @@ export function PoolView(props: PoolViewProps) {
       </View>
 
       {pool.status === 'draft' && (
-        <Banner tone="warn" text="Draft — hidden from players. Open it from windex-admin when it's ready." />
+        <Banner tone="warn" text="Draft — hidden from players. Open it from Treasurer → Setup when it's ready." />
       )}
       {pool.status === 'closed' && <Banner tone="info" text="Betting closed — awaiting treasurer." />}
       {(pool.status === 'resolved' || pool.status === 'settled') && (
