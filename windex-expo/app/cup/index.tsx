@@ -31,7 +31,8 @@ import { getPlayerNames, getStoredAccessToken } from '@/lib/api';
 import {
   friendlyCupError,
   getCupClosedData,
-  getCupBanner,
+  getCupBannerPhotos,
+  getCupChampionBanner,
   getCupFinalists,
   getCupPool,
   getCupProgress,
@@ -40,8 +41,10 @@ import {
   getMyCupPayout,
   getMyCupPick,
   getMyCupTickets,
+  nextBannerSlot,
   useCupAccess,
   type CupBannerInfo,
+  type CupBannerPhoto,
   type CupClosedData,
   type CupFinalist,
   type CupMyPayout,
@@ -76,7 +79,11 @@ export default function CupScreen() {
   const [results, setResults] = useState<CupPoolResults | null>(null);
   const [myPayout, setMyPayout] = useState<CupMyPayout | null>(null);
   const [extraNames, setExtraNames] = useState<Names>(new Map());
-  const [banner, setBanner] = useState<CupBannerInfo | null>(null);
+  const [bannerPhotos, setBannerPhotos] = useState<CupBannerPhoto[]>([]);
+  const [championBanner, setChampionBanner] = useState<CupBannerInfo | null>(null);
+  // Rotation: one slot per mount of this screen (per pool), so a refresh or a
+  // Realtime reload never advances it; the next visit does.
+  const bannerSlots = useRef<Map<string, number>>(new Map());
   const [now, setNow] = useState(() => Date.now());
 
   const poolRef = useRef<CupPool | null>(null);
@@ -95,6 +102,17 @@ export default function CupScreen() {
     return m;
   }, [access.members, extraNames]);
   const nameOf = useCallback((id: string) => names.get(id)?.display ?? '—', [names]);
+
+  const banner: CupBannerInfo | null = useMemo(() => {
+    if (!pool || bannerPhotos.length === 0) return championBanner;
+    let slot = bannerSlots.current.get(pool.id);
+    if (slot === undefined) {
+      slot = nextBannerSlot(pool.id);
+      bannerSlots.current.set(pool.id, slot);
+    }
+    const photo = bannerPhotos[slot % bannerPhotos.length];
+    return { imageUrl: photo.image_url, caption: photo.caption };
+  }, [pool, bannerPhotos, championBanner]);
 
   const loadMine = useCallback(async (p: CupPool) => {
     if (!myPlayerId) {
@@ -120,11 +138,17 @@ export default function CupScreen() {
       poolRef.current = p;
       setPool(p);
       if (!p) {
-        setBanner(null);
+        setBannerPhotos([]);
+        setChampionBanner(null);
         return;
       }
       // Non-blocking: the banner fills in when its lookups finish.
-      void getCupBanner(p).then(setBanner);
+      void getCupBannerPhotos(p.id)
+        .catch(() => [] as CupBannerPhoto[])
+        .then(async (photos) => {
+          setBannerPhotos(photos);
+          setChampionBanner(photos.length ? null : await getCupChampionBanner(p));
+        });
       const [f] = await Promise.all([getCupFinalists(p.id), loadLive(p), loadMine(p)]);
       setFinalists(f);
       const isClosed = p.status !== 'open' && p.status !== 'draft';
@@ -277,6 +301,7 @@ export default function CupScreen() {
           closed,
           myIds: myPlayerIds,
           memberIds: access.members.map((m) => m.player_id),
+          bannerPhotos,
           nameOf,
           subjectName: subjectFirstName,
           onPoolChanged: loadAll,

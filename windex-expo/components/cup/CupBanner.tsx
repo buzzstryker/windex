@@ -1,7 +1,8 @@
 /**
  * Champion banner at the very top of Cup Betting (Bet and Treasurer views, all
- * pool states). Image = cup_pools.banner_image_url, else the prior season's Cup
- * champion's photo (see getCupBanner). The whole photo is shown (contain, no
+ * pool states). Image = this visit's photo from cup_pool_banner_photos (rotating,
+ * see app/cup/index.tsx), else the prior season's Cup champion's photo
+ * (getCupChampionBanner). The whole photo is shown (contain, no
  * crop): the box takes the image's own aspect ratio, capped at ~45% of the
  * window height.
  */
