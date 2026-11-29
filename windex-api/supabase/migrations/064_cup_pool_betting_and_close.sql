@@ -37,8 +37,10 @@
 -- 0. Internal helpers
 -- =============================================================================
 
--- p_details is public to the group immediately; p_sealed (allocation specifics)
--- is revealed only after close via get_cup_audit().
+-- Public details hold only a ticket id (the action and target_player_id are
+-- their own columns). Everything else, including the treasurer's free-text
+-- reason and any amounts or pick values, goes in p_sealed, revealed only after
+-- close via get_cup_audit().
 CREATE OR REPLACE FUNCTION public._cup_audit(p_pool_id UUID, p_action TEXT, p_target TEXT, p_details JSONB,
                                              p_sealed JSONB DEFAULT '{}'::jsonb)
 RETURNS VOID
@@ -306,8 +308,8 @@ BEGIN
   END;
   PERFORM set_config('windex.cup_treasurer', '', true);
   PERFORM public._cup_audit(p_pool_id, 'proxy_pick', p_player_id,
-    jsonb_build_object('reason', p_reason),
-    jsonb_build_object('predicted_gross', p_predicted_gross));
+    '{}'::jsonb,
+    jsonb_build_object('predicted_gross', p_predicted_gross, 'reason', p_reason));
 END;
 $$;
 
@@ -337,8 +339,8 @@ BEGIN
   PERFORM set_config('windex.cup_treasurer', '', true);
   PERFORM set_config('windex.cup_rpc', '', true);
   PERFORM public._cup_audit(p_pool_id, 'correct_pick', p_player_id,
-    jsonb_build_object('reason', p_reason),
-    jsonb_build_object('old', v_old, 'new', p_predicted_gross));
+    '{}'::jsonb,
+    jsonb_build_object('old', v_old, 'new', p_predicted_gross, 'reason', p_reason));
 END;
 $$;
 
@@ -378,8 +380,9 @@ BEGIN
   PERFORM set_config('windex.cup_rpc', '', true);
 
   PERFORM public._cup_audit(v_t.pool_id, 'void_ticket', v_t.bettor_player_id,
-    jsonb_build_object('ticket_id', v_t.id, 'reason', p_reason),
-    jsonb_build_object('finalist_player_id', v_t.finalist_player_id, 'amount_cents', v_t.amount_cents));
+    jsonb_build_object('ticket_id', v_t.id),
+    jsonb_build_object('finalist_player_id', v_t.finalist_player_id, 'amount_cents', v_t.amount_cents,
+                       'reason', p_reason));
   RETURN v_id;
 END;
 $$;
@@ -403,7 +406,8 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.cup_pools WHERE id = p_pool_id) THEN
     RAISE EXCEPTION 'cup pool % not found', p_pool_id USING ERRCODE = 'P0002';
   END IF;
-  PERFORM public._cup_audit(p_pool_id, 'view_bettor', p_player_id, jsonb_build_object('reason', p_reason));
+  PERFORM public._cup_audit(p_pool_id, 'view_bettor', p_player_id, '{}'::jsonb,
+                            jsonb_build_object('reason', p_reason));
   RETURN QUERY
   SELECT 'ticket'::TEXT, t.id, t.finalist_player_id, t.amount_cents, t.is_auto, t.correction_of,
          NULL::INT, NULL::BOOLEAN, t.created_at
@@ -572,7 +576,7 @@ BEGIN
    WHERE id = p_pool_id;
   PERFORM set_config('windex.cup_rpc', '', true);
 
-  INSERT INTO public.cup_pool_audit (pool_id, actor, action, details)
+  INSERT INTO public.cup_pool_audit (pool_id, actor, action, sealed_details)
   VALUES (p_pool_id, p_actor, 'close',
           jsonb_build_object('auto_tickets', v_auto, 'pool_total_cents', v_snap, 'warnings', v_warnings));
 
@@ -633,7 +637,7 @@ BEGIN
   UPDATE public.cup_pools SET status = 'open', closed_at = NULL, closed_by = NULL WHERE id = p_pool_id;
   PERFORM set_config('windex.cup_rpc', '', true);
 
-  PERFORM public._cup_audit(p_pool_id, 'reopen', NULL,
+  PERFORM public._cup_audit(p_pool_id, 'reopen', NULL, '{}'::jsonb,
     jsonb_build_object('auto_tickets_reversed', v_reversed, 'reason', p_reason));
   RETURN jsonb_build_object('pool_id', p_pool_id, 'auto_tickets_reversed', v_reversed);
 END;

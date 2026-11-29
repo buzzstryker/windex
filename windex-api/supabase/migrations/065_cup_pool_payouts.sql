@@ -306,7 +306,7 @@ BEGIN
   PERFORM set_config('windex.cup_rpc', '', true);
   v_status := public._cup_refresh_settled(p_pool_id);
 
-  INSERT INTO public.cup_pool_audit (pool_id, actor, action, details)
+  INSERT INTO public.cup_pool_audit (pool_id, actor, action, sealed_details)
   VALUES (p_pool_id, p_actor, 'resolve',
           jsonb_build_object('pool_total_cents', v_P, 'apool_pot_cents', v_pot,
                              'actual_gross', v_gross, 'gross_source', v_source));
@@ -354,7 +354,7 @@ BEGIN
   UPDATE public.cup_pools SET status = 'closed', resolved_at = NULL, resolved_by = NULL, settled_at = NULL
    WHERE id = p_pool_id;
   PERFORM set_config('windex.cup_rpc', '', true);
-  PERFORM public._cup_audit(p_pool_id, 'unresolve', NULL, jsonb_build_object('reason', p_reason));
+  PERFORM public._cup_audit(p_pool_id, 'unresolve', NULL, '{}'::jsonb, jsonb_build_object('reason', p_reason));
 END;
 $$;
 

@@ -285,13 +285,14 @@ CREATE TABLE public.cup_pool_audit (
   actor            UUID NULL,
   action           TEXT NOT NULL,
   target_player_id TEXT NULL,
-  details          JSONB NOT NULL DEFAULT '{}',   -- public to the pool's group, live (reason, ticket id, counts)
-  sealed_details   JSONB NOT NULL DEFAULT '{}',   -- allocation specifics (finalist, amount, pick values):
+  details          JSONB NOT NULL DEFAULT '{}'    -- public to the pool's group, live: ticket id only
+                     CHECK (details - 'ticket_id' = '{}'::jsonb),
+  sealed_details   JSONB NOT NULL DEFAULT '{}',   -- reason, amounts, pick values, counts:
                                                   -- no client column grant; get_cup_audit() reveals after close
   created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 COMMENT ON TABLE public.cup_pool_audit IS
-  'Every treasurer action on a cup pool. Visible live to the pool''s group (treasurer integrity). sealed_details carries allocation specifics and is readable only via get_cup_audit() once the pool is closed.';
+  'Every treasurer action on a cup pool. Visible live to the pool''s group (treasurer integrity). Public columns: action, target_player_id, details (ticket id only). sealed_details carries the free-text reason, amounts, pick values and counts, readable only via get_cup_audit() once the pool is closed.';
 CREATE INDEX idx_cup_pool_audit_pool ON public.cup_pool_audit (pool_id, created_at);
 
 -- =============================================================================

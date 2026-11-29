@@ -46,23 +46,26 @@ INSERT INTO public.groups (id, name, season_start_month) VALUES
   ('4kKh0sk1QpSvjPE6p8VNKA', 'Windex Cup', 12),
   ('a-f-NDMUNTtGA6JxDT8S9CQ', 'YC Windex', 9);
 
-INSERT INTO public.players (id, user_id, display_name, full_name, venmo_handle, is_super_admin, is_heckler, retired_at) VALUES
-  ('rkzvcxQz6y4cbEG9Ja88', '00000000-0000-0000-0000-000000000001', 'Buzz',   'Buzz Stryker',  'buzz-v', 1, false, NULL),
-  ('bqlxMT63OrpmLySa7nix', '00000000-0000-0000-0000-000000000002', 'ATrain', 'Alan Miller',   'atrain-v', 0, false, NULL),
-  ('p_bk',     '00000000-0000-0000-0000-000000000003', 'BK',     'Brian Knight',  'bk-v', 0, false, NULL),
-  ('p_colm',   '00000000-0000-0000-0000-000000000004', 'Colm',   'Colm Moran',    NULL, 0, false, NULL),
-  ('a4SKiEpE8tWxPptWvXNU', '00000000-0000-0000-0000-000000000005', 'Dr. Chris', 'Chris Bradburn', NULL, 0, false, NULL),
-  ('p_rosie',  '00000000-0000-0000-0000-000000000006', 'Rosie',  'Scott Roseman', NULL, 0, false, NULL),
-  ('p_fj',     '00000000-0000-0000-0000-000000000007', 'FJ',     'Joe Miller',    NULL, 0, false, NULL),
-  ('p_f8',     '00000000-0000-0000-0000-000000000008', 'F8',     'Finalist Eight',NULL, 0, false, NULL),
-  ('p_f9',     '00000000-0000-0000-0000-000000000009', 'F9',     'Finalist Nine', NULL, 0, false, NULL),
-  ('p_nf1',    '00000000-0000-0000-0000-000000000010', 'NF1',    'Non Finalist 1','nf1-v', 0, false, NULL),
-  ('p_nf2',    '00000000-0000-0000-0000-000000000011', 'NF2',    'Non Finalist 2','nf2-v', 0, false, NULL),
-  ('p_nf3',    '00000000-0000-0000-0000-000000000012', 'NF3',    'Non Finalist 3',NULL, 0, false, NULL),
-  ('p_gallery','00000000-0000-0000-0000-000000000013', 'Gal',    'Gallery User',  NULL, 0, true,  NULL),
-  ('p_retired','00000000-0000-0000-0000-000000000014', 'Ret',    'Retired Member',NULL, 0, false, now()),
-  ('p_inact',  '00000000-0000-0000-0000-000000000015', 'Inact',  'Inactive Member',NULL,0, false, NULL),
-  ('p_yc',     '00000000-0000-0000-0000-000000000016', 'YC',     'YC Only',       NULL, 0, false, NULL);
+-- Display names only (no real names). Real player ids where the repo already
+-- records them (migration 025): Buzz, Atrain, Chris, Rosie, FJ. Test-only ids
+-- (p_*) for everyone else.
+INSERT INTO public.players (id, user_id, display_name, venmo_handle, is_super_admin, is_heckler, retired_at) VALUES
+  ('rkzvcxQz6y4cbEG9Ja88', '00000000-0000-0000-0000-000000000001', 'Buzz',   'buzz-v',   1, false, NULL),
+  ('bqlxMT63OrpmLySa7nix', '00000000-0000-0000-0000-000000000002', 'Atrain', 'atrain-v', 0, false, NULL),
+  ('p_bk',                 '00000000-0000-0000-0000-000000000003', 'BK',     'bk-v',     0, false, NULL),
+  ('p_colm',               '00000000-0000-0000-0000-000000000004', 'Colm',   NULL,       0, false, NULL),
+  ('a4SKiEpE8tWxPptWvXNU', '00000000-0000-0000-0000-000000000005', 'Chris',  NULL,       0, false, NULL),
+  ('mGOrrykGEwNu44EBsj0z', '00000000-0000-0000-0000-000000000006', 'Rosie',  NULL,       0, false, NULL),
+  ('qMStshNBGyuEfGxDTzHD', '00000000-0000-0000-0000-000000000007', 'FJ',     NULL,       0, false, NULL),
+  ('p_cal',                '00000000-0000-0000-0000-000000000008', 'Cal',    NULL,       0, false, NULL),
+  ('p_dietz',              '00000000-0000-0000-0000-000000000009', 'Dietz',  NULL,       0, false, NULL),
+  ('p_nf1',    '00000000-0000-0000-0000-000000000010', 'NF1',   'nf1-v', 0, false, NULL),
+  ('p_nf2',    '00000000-0000-0000-0000-000000000011', 'NF2',   'nf2-v', 0, false, NULL),
+  ('p_nf3',    '00000000-0000-0000-0000-000000000012', 'NF3',   NULL,    0, false, NULL),
+  ('p_gallery','00000000-0000-0000-0000-000000000013', 'Gal',   NULL,    0, true,  NULL),
+  ('p_retired','00000000-0000-0000-0000-000000000014', 'Ret',   NULL,    0, false, now()),
+  ('p_inact',  '00000000-0000-0000-0000-000000000015', 'Inact', NULL,    0, false, NULL),
+  ('p_yc',     '00000000-0000-0000-0000-000000000016', 'YC',    NULL,    0, false, NULL);
 
 INSERT INTO public.group_members (id, group_id, player_id, is_active)
 SELECT 'gm_' || p.id, '4kKh0sk1QpSvjPE6p8VNKA', p.id, CASE WHEN p.id = 'p_inact' THEN 0 ELSE 1 END
@@ -85,66 +88,114 @@ SELECT t_eq('063-065 never reference league_scores / season_standings(_final)',
       AND p.prosrc ~* '(league_scores|season_standings)'), '0');
 
 \echo
-\echo '############ 1. 2023 historical fixture (synthetic allocations; $50 / $5 units / 9 = 9 / WTA) ############'
--- NOTE: the 2023 sheet's per-bettor allocations were not available to this
--- session. The shape is real (9 bettors = 9 finalists, $50 each, $5 units,
--- $450 pool, winner-take-all, Buzz won per migration 025); allocations are synthetic.
+\echo '############ 1. 2023 historical fixture (real sheet grid; $50 / $5 units / 9 = 9 / WTA; Buzz won) ############'
 INSERT INTO public.cup_pools (id, group_id, season_id, subject_player_id, status, is_historical,
                               apool_stake_cents, parimutuel_max_cents, unit_cents, min_self_stake_cents)
 VALUES ('2023aaaa-0000-0000-0000-000000000000', '4kKh0sk1QpSvjPE6p8VNKA', 'AUE4-xpZRyeLb8zGE6vRcA',
         'bqlxMT63OrpmLySa7nix', 'open', true, 0, 5000, 500, 0);
-INSERT INTO public.cup_pool_finalists (pool_id, player_id, is_attending)
-SELECT '2023aaaa-0000-0000-0000-000000000000', id, true FROM public.players
- WHERE id IN ('rkzvcxQz6y4cbEG9Ja88','bqlxMT63OrpmLySa7nix','p_bk','p_colm','a4SKiEpE8tWxPptWvXNU','p_rosie','p_fj','p_f8','p_f9');
-INSERT INTO public.cup_entries (pool_id, player_id)
-SELECT pool_id, player_id FROM public.cup_pool_finalists WHERE pool_id = '2023aaaa-0000-0000-0000-000000000000';
-INSERT INTO public.cup_tickets (pool_id, bettor_player_id, finalist_player_id, amount_cents)
-SELECT '2023aaaa-0000-0000-0000-000000000000', b, f, d * 100 FROM (VALUES
-  ('rkzvcxQz6y4cbEG9Ja88','rkzvcxQz6y4cbEG9Ja88',50),
-  ('bqlxMT63OrpmLySa7nix','bqlxMT63OrpmLySa7nix',25), ('bqlxMT63OrpmLySa7nix','p_bk',25),
-  ('p_bk','p_bk',50),
-  ('p_colm','p_colm',20), ('p_colm','rkzvcxQz6y4cbEG9Ja88',15), ('p_colm','a4SKiEpE8tWxPptWvXNU',15),
-  ('a4SKiEpE8tWxPptWvXNU','a4SKiEpE8tWxPptWvXNU',35), ('a4SKiEpE8tWxPptWvXNU','rkzvcxQz6y4cbEG9Ja88',15),
-  ('p_rosie','p_rosie',30), ('p_rosie','p_fj',20),
-  ('p_fj','p_fj',50),
-  ('p_f8','p_f8',25), ('p_f8','rkzvcxQz6y4cbEG9Ja88',10), ('p_f8','p_colm',15),
-  ('p_f9','p_f9',50)) v(b, f, d);
 
+-- 2023 Windex Cup sheet. Rows = bettor, columns = finalist, dollars. Display names only.
+CREATE TEMP TABLE grid_2023 (bettor TEXT, finalist TEXT, dollars INT);
+INSERT INTO grid_2023 VALUES
+  ('BK','BK',10), ('BK','Colm',5), ('BK','Buzz',5), ('BK','Chris',10), ('BK','Dietz',5), ('BK','FJ',5), ('BK','Rosie',10),
+  ('Atrain','BK',5), ('Atrain','Atrain',10), ('Atrain','Colm',5), ('Atrain','Buzz',5), ('Atrain','Cal',5),
+    ('Atrain','Chris',5), ('Atrain','Dietz',5), ('Atrain','FJ',5), ('Atrain','Rosie',5),
+  ('Colm','BK',20), ('Colm','Colm',10), ('Colm','FJ',20),
+  ('Buzz','BK',10), ('Buzz','Colm',5), ('Buzz','Buzz',25), ('Buzz','FJ',5), ('Buzz','Rosie',5),
+  ('Cal','BK',20), ('Cal','Cal',10), ('Cal','Chris',10), ('Cal','FJ',10),
+  ('Chris','BK',5), ('Chris','Colm',5), ('Chris','Buzz',10), ('Chris','Chris',10), ('Chris','FJ',10), ('Chris','Rosie',10),
+  ('Dietz','BK',10), ('Dietz','Dietz',20), ('Dietz','FJ',10), ('Dietz','Rosie',10),
+  ('FJ','BK',5), ('FJ','Atrain',5), ('FJ','Colm',5), ('FJ','Buzz',10), ('FJ','FJ',15), ('FJ','Rosie',10),
+  ('Rosie','BK',25), ('Rosie','Rosie',25);
+GRANT SELECT ON grid_2023 TO authenticated;
+
+INSERT INTO public.cup_pool_finalists (pool_id, player_id, is_attending)
+SELECT '2023aaaa-0000-0000-0000-000000000000', p.id, true FROM public.players p
+ WHERE p.display_name IN (SELECT DISTINCT finalist FROM grid_2023);
+INSERT INTO public.cup_entries (pool_id, player_id)
+SELECT '2023aaaa-0000-0000-0000-000000000000', p.id FROM public.players p WHERE p.display_name IN (SELECT DISTINCT bettor FROM grid_2023);
+INSERT INTO public.cup_tickets (pool_id, bettor_player_id, finalist_player_id, amount_cents)
+SELECT '2023aaaa-0000-0000-0000-000000000000', b.id, f.id, g.dollars * 100
+  FROM grid_2023 g JOIN public.players b ON b.display_name = g.bettor JOIN public.players f ON f.display_name = g.finalist;
+
+SELECT t_eq('2023: 9 bettors = 9 finalists, every bettor $50, $5 units',
+  (SELECT count(DISTINCT bettor_player_id) || '/' || count(DISTINCT finalist_player_id) || '/' ||
+          bool_and(amount_cents % 500 = 0)
+     FROM cup_tickets WHERE pool_id = '2023aaaa-0000-0000-0000-000000000000') || '/' ||
+  (SELECT bool_and(s = 5000)::text FROM (SELECT sum(amount_cents) s FROM cup_tickets WHERE pool_id = '2023aaaa-0000-0000-0000-000000000000'
+                                          GROUP BY bettor_player_id) x), '9/9/true/true');
 SELECT t_err('2023: $5 unit enforced',
   $$INSERT INTO cup_tickets (pool_id, bettor_player_id, finalist_player_id, amount_cents)
-    VALUES ('2023aaaa-0000-0000-0000-000000000000','p_f9','p_f9',100)$$, 'multiple of the 500');
+    VALUES ('2023aaaa-0000-0000-0000-000000000000','p_dietz','p_dietz',100)$$, 'multiple of the 500');
 SELECT t_err('2023: $50 max enforced',
   $$INSERT INTO cup_tickets (pool_id, bettor_player_id, finalist_player_id, amount_cents)
-    VALUES ('2023aaaa-0000-0000-0000-000000000000','p_f9','p_f9',500)$$, 'exceeds the 5000');
+    VALUES ('2023aaaa-0000-0000-0000-000000000000','p_dietz','p_dietz',500)$$, 'exceeds the 5000');
 
 INSERT INTO public.championship_results (season_id, group_id, player_id, place)
-VALUES ('AUE4-xpZRyeLb8zGE6vRcA', '4kKh0sk1QpSvjPE6p8VNKA', 'rkzvcxQz6y4cbEG9Ja88', 1);
+VALUES ('AUE4-xpZRyeLb8zGE6vRcA', '4kKh0sk1QpSvjPE6p8VNKA', 'rkzvcxQz6y4cbEG9Ja88', 1);   -- Buzz (confirmed)
 
 SELECT public._cup_close_core('2023aaaa-0000-0000-0000-000000000000', NULL) ->> 'pool_total_cents' AS pool_2023_total;
 SELECT t_eq('2023: no auto-placement on a historical pool',
   (SELECT count(*)::text FROM cup_tickets WHERE pool_id = '2023aaaa-0000-0000-0000-000000000000' AND is_auto), '0');
-SELECT t_eq('2023: closing odds on Buzz = (45000-9000)/9000 = 4',
-  (SELECT odds_to_one::text FROM cup_close_odds WHERE pool_id = '2023aaaa-0000-0000-0000-000000000000'
-      AND finalist_player_id = 'rkzvcxQz6y4cbEG9Ja88'), '4.0000');
-SELECT public._cup_resolve_core('2023aaaa-0000-0000-0000-000000000000', NULL) ->> 'status' AS pool_2023_status;
+\echo '2023 closing tote (column totals):'
+SELECT p.display_name AS finalist, o.total_cents / 100 AS dollars, o.implied_pct, o.odds_to_one
+  FROM cup_close_odds o JOIN players p ON p.id = o.finalist_player_id
+ WHERE o.pool_id = '2023aaaa-0000-0000-0000-000000000000' ORDER BY o.total_cents DESC, p.display_name;
+SELECT t_eq('2023: column totals BK 110, FJ 80, Rosie 75, Buzz 55, Colm 35, Chris 35, Dietz 30, Atrain 15, Cal 15',
+  (SELECT string_agg(p.display_name || ' ' || (o.total_cents / 100), ', ' ORDER BY o.total_cents DESC, p.display_name)
+     FROM cup_close_odds o JOIN players p ON p.id = o.finalist_player_id WHERE o.pool_id = '2023aaaa-0000-0000-0000-000000000000'),
+  'BK 110, FJ 80, Rosie 75, Buzz 55, Chris 35, Colm 35, Dietz 30, Atrain 15, Cal 15');
+SELECT t_eq('2023: pool $450', (SELECT max(pool_total_cents)::text FROM cup_close_odds WHERE pool_id = '2023aaaa-0000-0000-0000-000000000000'), '45000');
 
-\echo '2023 payouts (expected: Buzz 25000, Colm 7500, Chris 7500, F8 5000, rest 0; net sums to 0):'
+-- Every finalist as hypothetical winner: largest-remainder payouts sum to 45000, nets zero-sum,
+-- and only that finalist's backers are paid.
+DO $$
+DECLARE
+  f RECORD;
+  v_paid BIGINT; v_net BIGINT; v_wrong INT;
+BEGIN
+  FOR f IN SELECT p.id, p.display_name FROM cup_pool_finalists cf JOIN players p ON p.id = cf.player_id
+            WHERE cf.pool_id = '2023aaaa-0000-0000-0000-000000000000' ORDER BY p.display_name LOOP
+    DELETE FROM championship_results WHERE season_id = 'AUE4-xpZRyeLb8zGE6vRcA';
+    INSERT INTO championship_results (season_id, group_id, player_id, place)
+    VALUES ('AUE4-xpZRyeLb8zGE6vRcA', '4kKh0sk1QpSvjPE6p8VNKA', f.id, 1);
+    SELECT sum(parimutuel_payout_cents), sum(net_cents),
+           count(*) FILTER (WHERE parimutuel_payout_cents > 0 AND NOT EXISTS (
+             SELECT 1 FROM cup_close_stakes s WHERE s.pool_id = '2023aaaa-0000-0000-0000-000000000000'
+               AND s.bettor_player_id = c.player_id AND s.finalist_player_id = f.id))
+      INTO v_paid, v_net, v_wrong
+      FROM _cup_compute_payouts('2023aaaa-0000-0000-0000-000000000000') c;
+    IF v_paid <> 45000 OR v_net <> 0 OR v_wrong <> 0 THEN
+      RAISE EXCEPTION 'FAIL 2023 hypothetical winner %: paid % net % non-backers paid %', f.display_name, v_paid, v_net, v_wrong;
+    END IF;
+    RAISE NOTICE 'PASS 2023 hypothetical winner %: payouts sum 45000, nets 0, only backers paid', f.display_name;
+  END LOOP;
+  DELETE FROM championship_results WHERE season_id = 'AUE4-xpZRyeLb8zGE6vRcA';
+  INSERT INTO championship_results (season_id, group_id, player_id, place)
+  VALUES ('AUE4-xpZRyeLb8zGE6vRcA', '4kKh0sk1QpSvjPE6p8VNKA', 'rkzvcxQz6y4cbEG9Ja88', 1);   -- back to Buzz
+END $$;
+
+SELECT public._cup_resolve_core('2023aaaa-0000-0000-0000-000000000000', NULL) ->> 'status' AS pool_2023_status;
+\echo '2023 actual payouts (Buzz wins; Buzz backed $55 of $450):'
 SELECT p.display_name, c.parimutuel_payout_cents AS pari, c.owed_cents AS owed, c.net_cents AS net
   FROM cup_payouts c JOIN players p ON p.id = c.player_id
  WHERE c.pool_id = '2023aaaa-0000-0000-0000-000000000000' ORDER BY c.net_cents DESC, p.display_name;
-SELECT t_eq('2023: payouts',
-  (SELECT string_agg(player_id || '=' || parimutuel_payout_cents, ',' ORDER BY player_id)
-     FROM cup_payouts WHERE pool_id = '2023aaaa-0000-0000-0000-000000000000' AND parimutuel_payout_cents > 0),
-  'a4SKiEpE8tWxPptWvXNU=7500,p_colm=7500,p_f8=5000,rkzvcxQz6y4cbEG9Ja88=25000');
-SELECT t_eq('2023: pool total $450, nets zero-sum',
-  (SELECT sum(parimutuel_payout_cents) || '/' || sum(net_cents) FROM cup_payouts
-    WHERE pool_id = '2023aaaa-0000-0000-0000-000000000000'), '45000/0');
-SELECT t_eq('2023: results posterity',
-  (SELECT cup_winners->0->>'player_id' || ' fav=' || array_to_string(favorite_ids, ',')
-          || ' long=' || array_to_string(longest_shot_ids, ',') || ' best=' || array_to_string(best_bettor_ids, ',')
-          || ' ' || best_bettor_net_cents
-     FROM cup_pool_results WHERE pool_id = '2023aaaa-0000-0000-0000-000000000000'),
-  'rkzvcxQz6y4cbEG9Ja88 fav=rkzvcxQz6y4cbEG9Ja88 long=bqlxMT63OrpmLySa7nix,p_f8 best=rkzvcxQz6y4cbEG9Ja88 20000');
+SELECT t_eq('2023 actual: Buzz 20454, Chris 8182, FJ 8182, BK 4091, Atrain 4091',
+  (SELECT string_agg(p.display_name || ' ' || c.parimutuel_payout_cents, ', '
+                     ORDER BY c.parimutuel_payout_cents DESC, p.display_name)
+     FROM cup_payouts c JOIN players p ON p.id = c.player_id
+    WHERE c.pool_id = '2023aaaa-0000-0000-0000-000000000000' AND c.parimutuel_payout_cents > 0),
+  'Buzz 20454, Chris 8182, FJ 8182, Atrain 4091, BK 4091');
+SELECT t_eq('2023 actual: payouts sum 45000, nets zero-sum',
+  (SELECT sum(parimutuel_payout_cents) || '/' || sum(net_cents) FROM cup_payouts WHERE pool_id = '2023aaaa-0000-0000-0000-000000000000'), '45000/0');
+SELECT t_eq('2023 posterity: winner Buzz at 7.1818-1, favorite BK, longest shots Atrain + Cal, best bettor Buzz +15454',
+  (SELECT p.display_name || ' ' || (r.cup_winners->0->>'odds_to_one')
+          || ' fav=' || (SELECT string_agg(display_name, ',' ORDER BY display_name) FROM players WHERE id = ANY (r.favorite_ids))
+          || ' long=' || (SELECT string_agg(display_name, ',' ORDER BY display_name) FROM players WHERE id = ANY (r.longest_shot_ids))
+          || ' best=' || (SELECT string_agg(display_name, ',' ORDER BY display_name) FROM players WHERE id = ANY (r.best_bettor_ids))
+          || ' ' || r.best_bettor_net_cents
+     FROM cup_pool_results r JOIN players p ON p.id = (r.cup_winners->0->>'player_id') WHERE r.pool_id = '2023aaaa-0000-0000-0000-000000000000'),
+  'Buzz 7.1818 fav=BK long=Atrain,Cal best=Buzz 15454');
 
 \echo
 \echo '############ 2. Live pool: setup, eligibility, limits, append-only, visibility ############'
@@ -184,7 +235,7 @@ SELECT cup_open_pool('2026bbbb-0000-0000-0000-000000000000');
 SELECT t_err('config frozen once open',
   $$UPDATE cup_pools SET parimutuel_max_cents = 6000 WHERE id = '2026bbbb-0000-0000-0000-000000000000'$$, 'frozen');
 SELECT t_err('finalists frozen once open',
-  $$INSERT INTO cup_pool_finalists (pool_id, player_id) VALUES ('2026bbbb-0000-0000-0000-000000000000','p_rosie')$$, 'draft');
+  $$INSERT INTO cup_pool_finalists (pool_id, player_id) VALUES ('2026bbbb-0000-0000-0000-000000000000','mGOrrykGEwNu44EBsj0z')$$, 'draft');
 
 -- Eligibility
 RESET ROLE; SELECT t_as('00000000-0000-0000-0000-000000000013'); SET ROLE authenticated;
@@ -333,10 +384,11 @@ SELECT t_eq('audit visible live to a member (6 rows, pre-close)',
   (SELECT count(*)::text FROM cup_pool_audit WHERE pool_id = '2026bbbb-0000-0000-0000-000000000000'), '6');
 \echo 'Audit trail as a plain member, during the window:'
 SELECT id, action, target_player_id, details FROM cup_pool_audit WHERE pool_id = '2026bbbb-0000-0000-0000-000000000000' ORDER BY id;
-SELECT t_eq('public audit details carry no allocation fields',
+SELECT t_eq('public audit details hold at most a ticket id (no reason, amounts or picks)',
   (SELECT count(*)::text FROM cup_pool_audit WHERE pool_id = '2026bbbb-0000-0000-0000-000000000000'
-    AND (details ? 'amount_cents' OR details ? 'finalist_player_id' OR details ? 'predicted_gross'
-         OR details ? 'old' OR details ? 'new')), '0');
+    AND (details - 'ticket_id') <> '{}'::jsonb), '0');
+SELECT t_eq('free-text reasons are not in public details',
+  (SELECT count(*)::text FROM cup_pool_audit WHERE pool_id = '2026bbbb-0000-0000-0000-000000000000' AND details::text ~* 'reason|\$'), '0');
 SELECT t_err('sealed_details column not readable directly',
   $$SELECT sealed_details FROM cup_pool_audit$$, 'permission denied');
 SELECT t_eq('get_cup_audit: sealed_details NULL before close',
@@ -397,6 +449,9 @@ SELECT t_eq('after close: NF2 sees every pick', (SELECT count(*)::text FROM cup_
 SELECT t_eq('after close: sealed audit specifics revealed (first void: ATrain 500)',
   (SELECT (sealed_details->>'finalist_player_id') || ' ' || (sealed_details->>'amount_cents')
      FROM get_cup_audit('2026bbbb-0000-0000-0000-000000000000') WHERE action = 'void_ticket' ORDER BY id LIMIT 1), 'bqlxMT63OrpmLySa7nix 500');
+SELECT t_eq('after close: sealed reason revealed',
+  (SELECT sealed_details->>'reason' FROM get_cup_audit('2026bbbb-0000-0000-0000-000000000000')
+    WHERE action = 'proxy_pick'), 'NF3 texted the pick to the treasurer');
 SELECT t_err('closed: picks refused',
   $$SELECT cup_submit_pick('2026bbbb-0000-0000-0000-000000000000', 'p_nf2', 85)$$, 'not open|closed at');
 SELECT t_err('player cannot preview payouts',
@@ -481,9 +536,9 @@ SELECT cup_set_settlement('2026bbbb-0000-0000-0000-000000000000', p, true)
 SELECT t_eq('all done -> pool settled', (SELECT status FROM cup_pools WHERE id = '2026bbbb-0000-0000-0000-000000000000'), 'settled');
 \echo 'Career (Windex Cup group):'
 SELECT * FROM get_cup_career('4kKh0sk1QpSvjPE6p8VNKA');
-SELECT t_eq('career: ATrain 2 pools, wagered 11000, won 15278, net 4278, 1 A-Pool win',
+SELECT t_eq('career: Atrain 2 pools, wagered 11000, won 19369 (4091 + 15278), net 8369, 1 A-Pool win',
   (SELECT pools || '/' || total_wagered_cents || '/' || total_won_cents || '/' || net_cents || '/' || apool_wins
-     FROM get_cup_career('4kKh0sk1QpSvjPE6p8VNKA') WHERE player_id = 'bqlxMT63OrpmLySa7nix'), '2/11000/15278/4278/1');
+     FROM get_cup_career('4kKh0sk1QpSvjPE6p8VNKA') WHERE player_id = 'bqlxMT63OrpmLySa7nix'), '2/11000/19369/8369/1');
 RESET ROLE; SELECT t_system();
 
 \echo
