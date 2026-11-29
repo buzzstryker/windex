@@ -5,7 +5,7 @@
  */
 import { useState } from 'react';
 import { Image } from 'expo-image';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import {
   formatCountdown,
@@ -131,10 +131,35 @@ function Deadlines({ pool, now }: { pool: CupPool; now: number }) {
   );
 }
 
+/** Bottom confirm sheet for a bettor's final action (pick lock-in, each bet). */
+function FinalConfirm({ open, title, confirmLabel, onConfirm, onCancel }: {
+  open: boolean; title: string; confirmLabel: string; onConfirm: () => void; onCancel: () => void;
+}) {
+  return (
+    <Modal visible={open} transparent animationType="slide" onRequestClose={onCancel}>
+      <View style={cupStyles.sheetWrap}>
+        <Pressable style={cupStyles.sheetBackdrop} onPress={onCancel} />
+        <View style={cupStyles.sheet}>
+          <Text style={cupStyles.sheetTitle}>{title}</Text>
+          <View style={cupStyles.sheetBtns}>
+            <Pressable style={[cupStyles.btn, cupStyles.btnSecondary]} onPress={onCancel}>
+              <Text style={[cupStyles.btnText, cupStyles.btnSecondaryText]}>Cancel</Text>
+            </Pressable>
+            <Pressable style={cupStyles.btn} onPress={onConfirm}>
+              <Text style={cupStyles.btnText}>{confirmLabel}</Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 function APoolCard({ pool, finalists, myPlayerId, myPick, canBet: canBetPool, subjectFirstName, onChanged }: PoolViewProps & { canBet: boolean }) {
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [confirming, setConfirming] = useState<number | null>(null);
 
   if (pool.apool_stake_cents === 0) return null;
   const isVoid = isApoolVoid(pool, finalists);
@@ -152,7 +177,8 @@ function APoolCard({ pool, finalists, myPlayerId, myPick, canBet: canBetPool, su
     );
   }
 
-  const submit = async () => {
+  // Validate, then ask: a pick is final once submitted (067).
+  const submit = () => {
     setMsg(null);
     const v = value.trim();
     if (!/^\d+$/.test(v) || Number(v) < 1 || Number(v) > 300) {
@@ -160,11 +186,17 @@ function APoolCard({ pool, finalists, myPlayerId, myPick, canBet: canBetPool, su
       return;
     }
     if (!myPlayerId) return;
+    setConfirming(Number(v));
+  };
+
+  const lockIn = async (v: number) => {
+    setConfirming(null);
+    if (!myPlayerId) return;
     setBusy(true);
     try {
-      await submitCupPick(pool.id, myPlayerId, Number(v));
+      await submitCupPick(pool.id, myPlayerId, v);
       setValue('');
-      setMsg({ ok: true, text: `Pick saved: ${v}.` });
+      setMsg({ ok: true, text: `Pick locked in: ${v}.` });
       await onChanged();
     } catch (e) {
       setMsg({ ok: false, text: friendlyCupError(e, pool) });
@@ -176,11 +208,15 @@ function APoolCard({ pool, finalists, myPlayerId, myPick, canBet: canBetPool, su
   return (
     <View style={cupStyles.card}>
       <Text style={cupStyles.cardTitle}>ATrain Pool · {formatDollars(pool.apool_stake_cents)}</Text>
-      <Text style={cupStyles.cardBody}>
-        Your pick: {myPick ? <Text style={cupStyles.bold}>{myPick.predicted_gross}</Text> : 'none yet'}
-        {myPick?.is_proxy ? ' (entered by the treasurer)' : ''}
-      </Text>
-      {canBet && (
+      {myPick ? (
+        <Text style={cupStyles.cardBody}>
+          Your pick: <Text style={cupStyles.bold}>{myPick.predicted_gross}</Text> (locked)
+          {myPick.is_proxy ? ' · entered by the treasurer' : ''}
+        </Text>
+      ) : (
+        !canBet && <Text style={cupStyles.cardBody}>Your pick: none</Text>
+      )}
+      {canBet && !myPick && (
         <View style={cupStyles.inputRow}>
           <TextInput
             style={cupStyles.input}
@@ -194,12 +230,19 @@ function APoolCard({ pool, finalists, myPlayerId, myPick, canBet: canBetPool, su
             onSubmitEditing={submit}
           />
           <Pressable style={[cupStyles.btn, busy && cupStyles.btnDisabled]} onPress={submit} disabled={busy}>
-            <Text style={cupStyles.btnText}>{myPick ? 'Change' : 'Submit'}</Text>
+            {busy ? <ActivityIndicator color="#FFF" size="small" /> : <Text style={cupStyles.btnText}>Submit</Text>}
           </Pressable>
         </View>
       )}
-      {canBet && <Text style={cupStyles.hint}>You can change your pick until the bell.</Text>}
+      {canBet && !myPick && <Text style={cupStyles.hint}>Your pick is final once submitted.</Text>}
       {msg && <Text style={[cupStyles.msg, { color: msg.ok ? '#2E7D32' : '#C62828' }]}>{msg.text}</Text>}
+      <FinalConfirm
+        open={confirming !== null}
+        title={`Lock in ${confirming ?? ''}? This can't be changed.`}
+        confirmLabel="Lock in"
+        onConfirm={() => { if (confirming !== null) void lockIn(confirming); }}
+        onCancel={() => setConfirming(null)}
+      />
     </View>
   );
 }
@@ -210,6 +253,7 @@ function ParimutuelCard({
   const [steps, setSteps] = useState<Record<string, number>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [confirmFor, setConfirmFor] = useState<string | null>(null);
 
   const unit = pool.unit_cents;
   const myByFinalist = new Map<string, number>();
@@ -236,6 +280,7 @@ function ParimutuelCard({
   });
 
   const place = async (fid: string) => {
+    setConfirmFor(null);
     const n = steps[fid] ?? 0;
     if (!myPlayerId || n <= 0) return;
     setMsg(null);
@@ -315,12 +360,12 @@ function ParimutuelCard({
                 <Pressable
                   style={[cupStyles.btn, cupStyles.placeBtn, (n <= 0 || busyId !== null) && cupStyles.btnDisabled]}
                   disabled={n <= 0 || busyId !== null}
-                  onPress={() => place(f.player_id)}
+                  onPress={() => { setMsg(null); setConfirmFor(f.player_id); }}
                 >
                   {busyId === f.player_id ? (
                     <ActivityIndicator color="#FFF" size="small" />
                   ) : (
-                    <Text style={cupStyles.btnText}>Place</Text>
+                    <Text style={cupStyles.btnText}>Submit</Text>
                   )}
                 </Pressable>
               </View>
@@ -329,6 +374,15 @@ function ParimutuelCard({
         );
       })}
       {msg && <Text style={[cupStyles.msg, { color: msg.ok ? '#2E7D32' : '#C62828' }]}>{msg.text}</Text>}
+      <FinalConfirm
+        open={confirmFor !== null}
+        title={confirmFor
+          ? `Bet ${formatDollars((steps[confirmFor] ?? 0) * unit)} on ${nameOf(confirmFor)}? Bets are final.`
+          : ''}
+        confirmLabel="Bet"
+        onConfirm={() => { if (confirmFor) void place(confirmFor); }}
+        onCancel={() => setConfirmFor(null)}
+      />
     </View>
   );
 }
@@ -588,6 +642,13 @@ export const cupStyles = StyleSheet.create({
   btn: { backgroundColor: OLIVE, borderRadius: 8, paddingHorizontal: 16, paddingVertical: 11, alignItems: 'center', justifyContent: 'center' },
   btnDisabled: { opacity: 0.4 },
   btnText: { color: '#FFF', fontSize: 16, fontWeight: '700' },
+  btnSecondary: { backgroundColor: '#E6E8E1' },
+  btnSecondaryText: { color: '#333' },
+  sheetWrap: { flex: 1, justifyContent: 'flex-end' },
+  sheetBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.4)' },
+  sheet: { backgroundColor: '#FFF', borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 18, paddingBottom: 34 },
+  sheetTitle: { fontSize: 19, fontWeight: '800', color: '#1A1A1A', lineHeight: 26 },
+  sheetBtns: { flexDirection: 'row', gap: 10, marginTop: 18, justifyContent: 'flex-end' },
 
   finalistRow: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E5E5E5', paddingVertical: 10, marginTop: 6 },
   finalistTop: { flexDirection: 'row', alignItems: 'center' },
