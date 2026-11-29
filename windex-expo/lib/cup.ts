@@ -345,7 +345,7 @@ export function useCupAccess(): CupAccess {
 }
 
 /**
- * Players never see the word "finalist" — the database's term. Rewrites RAISE
+ * Players never see "finalist" or "A-Pool" — the database's terms. Rewrites RAISE
  * text from the cup RPCs/guards into the UI's word, "attending".
  */
 export function cupTerms(raw: string): string {
@@ -361,7 +361,8 @@ export function cupTerms(raw: string): string {
     .replace(/\bscratched finalist\b/gi, 'scratched player')
     .replace(/\ba finalist\b/gi, 'an attending player')
     .replace(/\bfinalists\b/gi, 'attending players')
-    .replace(/\bfinalist\b/gi, 'attending player');
+    .replace(/\bfinalist\b/gi, 'attending player')
+    .replace(/\bA-Pool\b/g, 'ATrain Pool');
 }
 
 /** Database RAISE text → a plain sentence for the bettor. Unknown errors pass through verbatim. */
@@ -381,6 +382,7 @@ export function friendlyCupError(e: unknown, pool?: CupPool | null): string {
   if (/predicted_gross|cup_apool_picks_predicted_gross_check/i.test(raw)) return 'Enter a whole-stroke gross between 1 and 300.';
   if (/is not a multiple of/i.test(raw)) return 'Bets go in whole-dollar amounts.';
   if (/has no A-Pool/i.test(raw)) return 'This pool has no ATrain Pool.';
+  if (/pick is locked/i.test(raw)) return 'Your ATrain Pool pick is locked — it can\'t be changed. Ask the treasurer if it was a mistake.';
   if (/A-Pool is void/i.test(raw)) return 'The ATrain Pool is void — the subject was scratched, so every pick is refunded.';
   if (/is scratched/i.test(raw)) return 'That player was scratched — bets on them are refunded and no new bets are accepted.';
   if (/Sign in first/i.test(raw)) return 'Your session ended. Sign in again.';
