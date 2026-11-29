@@ -25,6 +25,7 @@ export function Layout() {
     { path: '/standings', label: 'Standings' },
     { path: '/groups', label: 'Groups' },
     { path: '/cup-champions', label: 'Cup Champions' },
+    ...(isSuperAdmin ? [{ path: '/cup-betting', label: 'Cup Betting' }] : []),
     { path: '/players', label: 'Players' },
     ...(isSuperAdmin ? [{ path: '/activity', label: 'App Activity' }] : []),
     { path: '/analytics/points', label: 'Points Analysis' },

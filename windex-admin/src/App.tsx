@@ -11,6 +11,7 @@ import { Standings } from './pages/Standings';
 import { Groups } from './pages/Groups';
 import { GroupDetail } from './pages/GroupDetail';
 import { CupChampions } from './pages/CupChampions';
+import { CupBetting } from './pages/CupBetting';
 import { Login } from './pages/Login';
 import { PointsAnalysis } from './pages/PointsAnalysis';
 import { Players } from './pages/Players';
@@ -38,6 +39,7 @@ export default function App() {
         <Route path="groups" element={<Groups />} />
         <Route path="groups/:groupId" element={<GroupDetail />} />
         <Route path="cup-champions" element={<CupChampions />} />
+        <Route path="cup-betting" element={<CupBetting />} />
         <Route path="analytics/points" element={<PointsAnalysis />} />
         <Route path="players" element={<Players />} />
         <Route path="activity" element={<Activity />} />
