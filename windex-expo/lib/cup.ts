@@ -38,8 +38,6 @@ export type CupPool = {
   closes_at: string | null;
   subject_gross_override: number | null;
   times_closed: number;
-  /** Migration 068: Cup Betting banner image (public URL); NULL = prior champion's photo. */
-  banner_image_url: string | null;
   opened_at: string | null;
   closed_at: string | null;
   created_at: string;
@@ -122,7 +120,7 @@ export type CupCloseOdds = {
 const POOL_COLUMNS =
   'id,group_id,season_id,subject_player_id,status,apool_stake_cents,parimutuel_max_cents,unit_cents,' +
   'min_self_stake_cents,soft_deadline_at,soft_deadline_cents,closes_at,subject_gross_override,times_closed,' +
-  'banner_image_url,opened_at,closed_at,created_at';
+  'opened_at,closed_at,created_at';
 
 /** GET a PostgREST path as the signed-in user. Throws ApiError on failure. */
 export async function restGet<T>(path: string): Promise<T> {
@@ -174,37 +172,68 @@ export function getCupFinalists(poolId: string): Promise<CupFinalist[]> {
 
 export type CupBannerInfo = { imageUrl: string | null; caption: string | null };
 
+/** A banner photo (migration 069): shown one per visit, rotating in sort_order. */
+export type CupBannerPhoto = {
+  id: string;
+  pool_id: string;
+  image_url: string;
+  caption: string;
+  sort_order: number;
+  created_at: string;
+};
+
+export function getCupBannerPhotos(poolId: string): Promise<CupBannerPhoto[]> {
+  return restGet<CupBannerPhoto[]>(
+    `cup_pool_banner_photos?pool_id=${eq(poolId)}&select=id,pool_id,image_url,caption,sort_order,created_at` +
+      '&order=sort_order.asc,created_at.asc',
+  );
+}
+
 /**
- * Banner at the top of Cup Betting. Image: the pool's banner_image_url, else the
- * prior season's Windex Cup champion's players.photo_url (the season before the
- * pool's season, same group), else none. Caption: "{prior season year} Cup
- * Champion — {full_name}" (the season year is its end_date year). Never throws:
- * a failed lookup just means no fallback/caption.
+ * This visit's slot in the banner rotation for a pool, per device: the stored
+ * position + 1, saved back. Storage unavailable (private mode, blocked) → a
+ * random slot. Callers reduce it modulo the photo count.
  */
-export async function getCupBanner(pool: CupPool): Promise<CupBannerInfo> {
-  let caption: string | null = null;
-  let champPhoto: string | null = null;
+export function nextBannerSlot(poolId: string): number {
+  const key = `cupBannerSlot:${poolId}`;
+  try {
+    const ls = globalThis.localStorage;
+    if (!ls) throw new Error('no localStorage');
+    const prev = Number.parseInt(ls.getItem(key) ?? '', 10);
+    const next = Number.isFinite(prev) && prev >= 0 ? prev + 1 : 0;
+    ls.setItem(key, String(next));
+    return next;
+  } catch {
+    return Math.floor(Math.random() * 1_000_000);
+  }
+}
+
+/**
+ * Fallback banner when a pool has no photos: the prior season's Windex Cup
+ * champion's players.photo_url (the season before the pool's season, same
+ * group), captioned "{prior season year} Cup Champion — {full_name}" (the year
+ * is that season's end_date year). Never throws: a failed lookup = no banner.
+ */
+export async function getCupChampionBanner(pool: CupPool): Promise<CupBannerInfo> {
   try {
     const [season] = await restGet<{ start_date: string }[]>(`seasons?id=${eq(pool.season_id)}&select=start_date`);
-    if (season?.start_date) {
-      const [prior] = await restGet<{ end_date: string; cup_champion_player_id: string | null }[]>(
-        `seasons?group_id=${eq(pool.group_id)}&start_date=lt.${encodeURIComponent(season.start_date)}` +
-          '&order=start_date.desc&limit=1&select=end_date,cup_champion_player_id',
-      );
-      if (prior?.cup_champion_player_id) {
-        const [p] = await restGet<{ full_name: string | null; display_name: string; photo_url: string | null }[]>(
-          `players?id=${eq(prior.cup_champion_player_id)}&select=full_name,display_name,photo_url`,
-        );
-        if (p) {
-          champPhoto = p.photo_url || null;
-          caption = `${prior.end_date.slice(0, 4)} Cup Champion — ${(p.full_name || p.display_name).trim()}`;
-        }
-      }
-    }
+    if (!season?.start_date) return { imageUrl: null, caption: null };
+    const [prior] = await restGet<{ end_date: string; cup_champion_player_id: string | null }[]>(
+      `seasons?group_id=${eq(pool.group_id)}&start_date=lt.${encodeURIComponent(season.start_date)}` +
+        '&order=start_date.desc&limit=1&select=end_date,cup_champion_player_id',
+    );
+    if (!prior?.cup_champion_player_id) return { imageUrl: null, caption: null };
+    const [p] = await restGet<{ full_name: string | null; display_name: string; photo_url: string | null }[]>(
+      `players?id=${eq(prior.cup_champion_player_id)}&select=full_name,display_name,photo_url`,
+    );
+    if (!p) return { imageUrl: null, caption: null };
+    return {
+      imageUrl: p.photo_url || null,
+      caption: `${prior.end_date.slice(0, 4)} Cup Champion — ${(p.full_name || p.display_name).trim()}`,
+    };
   } catch {
-    /* the banner never blocks the page */
+    return { imageUrl: null, caption: null };
   }
-  return { imageUrl: pool.banner_image_url || champPhoto, caption };
 }
 
 /** True when the A-Pool subject was scratched: the A-Pool is void and every pick refunded. */

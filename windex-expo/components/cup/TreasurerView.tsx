@@ -20,9 +20,12 @@ import {
   View,
 } from 'react-native';
 
+import { Image } from 'expo-image';
+
 import { OLIVE, cupStyles } from '@/components/cup/CupPoolView';
 import {
   cupTerms,
+  type CupBannerPhoto,
   type CupClosedData,
   type CupFinalist,
   type CupPool,
@@ -56,7 +59,10 @@ import {
   setCupSettlement,
   setSubjectGrossOverride,
   shareText,
-  uploadCupBanner,
+  addBannerPhoto,
+  deleteBannerPhoto,
+  reorderBannerPhotos,
+  updateBannerCaption,
   treasurerViewBettor,
   unresolveCupPool,
   venmoLink,
@@ -109,6 +115,8 @@ export type TreasurerViewProps = {
   myIds: string[];
   /** Current Windex Cup members (active, not retired) — the Setup attending checklist. */
   memberIds: string[];
+  /** Banner photos for this pool (069), in rotation order — Setup → Banner photos. */
+  bannerPhotos: CupBannerPhoto[];
   nameOf: (id: string) => string;
   subjectName: string;
   /** Reload the whole Cup screen (pool status, finalists, tote). */
@@ -275,59 +283,131 @@ function useConfirm(done: (msg: string) => Promise<void>) {
 // Setup: attending checklist (draft), deadlines (draft/open), open betting
 // ---------------------------------------------------------------------------
 
-/** Banner photo: pick (iOS photo library) → resize ≤1600px, JPEG 85 → upload → banner_image_url. Any status. */
-function BannerCard({ pool, done }: { pool: CupPool; done: (msg: string) => Promise<void> }) {
-  const [busy, setBusy] = useState(false);
+/**
+ * Banner photos (069): list with thumbnail + caption (editable), up/down reorder,
+ * remove (row + Storage file), and Add photo — pick (iOS photo library, the
+ * DOM-attached picker) → resize ≤1600px, JPEG 85 → upload → row. Any status.
+ */
+function BannerPhotosCard({ pool, photos, done, ask }: {
+  pool: CupPool;
+  photos: CupBannerPhoto[];
+  done: (msg: string) => Promise<void>;
+  ask: (p: Pending) => void;
+}) {
+  const [caption, setCaption] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [edits, setEdits] = useState<Record<string, string>>({});
 
-  const choose = () => {
+  const add = () => {
     setErr(null);
-    pickAndResizeImage(1600, 0.85, () => setBusy(true))
+    const c = caption.trim();
+    if (!c) {
+      setErr('Type a caption first.');
+      return;
+    }
+    pickAndResizeImage(1600, 0.85, () => setAdding(true))
       .then(async (img) => {
         if (!img) {
-          setBusy(false);
+          setAdding(false);
           return;
         }
-        setBusy(true);
+        setAdding(true);
         try {
-          await uploadCupBanner(pool, img.blob);
-          await done('Banner photo saved');
+          const next = photos.reduce((m, p) => Math.max(m, p.sort_order), -1) + 1;
+          await addBannerPhoto(pool, img.blob, c, next);
+          setCaption('');
+          await done('Photo added');
         } catch (e) {
           setErr(errText(e));
         } finally {
-          setBusy(false);
+          setAdding(false);
         }
       })
       .catch((e) => {
-        setBusy(false);
+        setAdding(false);
         setErr(errText(e));
       });
   };
 
-  const remove = async () => {
+  const run = async (id: string, fn: () => Promise<void>, msg: string) => {
     setErr(null);
-    setBusy(true);
+    setBusyId(id);
     try {
-      await patchCupPool(pool.id, { banner_image_url: null });
-      await done('Banner removed');
+      await fn();
+      await done(msg);
     } catch (e) {
       setErr(errText(e));
     } finally {
-      setBusy(false);
+      setBusyId(null);
     }
+  };
+
+  const move = (i: number, dir: -1 | 1) => {
+    const order = photos.map((p) => p.id);
+    const j = i + dir;
+    [order[i], order[j]] = [order[j], order[i]];
+    void run(photos[i].id, () => reorderBannerPhotos(photos, order), 'Order saved');
   };
 
   return (
     <Card
-      title="Banner photo"
-      hint="Shown at the top of Cup Betting for everyone. Without one, the prior Cup champion's photo is used (if there is one)."
+      title={`Banner photos · ${photos.length}`}
+      hint="One shows at the top of Cup Betting per visit, rotating in this order. With none, the prior Cup champion's photo is used (if there is one)."
     >
-      <Text style={s.muted}>{pool.banner_image_url ? 'Custom banner set.' : 'No custom banner.'}</Text>
       <ErrorLine text={err} />
-      <View style={s.bannerBtns}>
-        <Btn label={pool.banner_image_url ? 'Replace photo…' : 'Choose photo…'} busy={busy} onPress={choose} />
-        {pool.banner_image_url && <Btn label="Remove" tone="secondary" disabled={busy} onPress={remove} />}
-      </View>
+      {photos.map((p, i) => {
+        const draft = edits[p.id] ?? p.caption;
+        const changed = draft.trim() !== p.caption && draft.trim() !== '';
+        const busy = busyId === p.id;
+        return (
+          <View key={p.id} style={s.photoRow}>
+            <Image source={{ uri: p.image_url }} style={s.thumb} contentFit="cover" />
+            <View style={{ flex: 1, gap: 6 }}>
+              <TextInput
+                style={[cupStyles.input, s.inputFull]}
+                value={draft}
+                onChangeText={(t) => setEdits((e) => ({ ...e, [p.id]: t }))}
+                placeholder="Caption"
+                placeholderTextColor={MUTED}
+                editable={!busy}
+              />
+              <View style={s.photoBtns}>
+                {changed && (
+                  <Btn small label="Save" busy={busy} onPress={() => void run(p.id, async () => {
+                    await updateBannerCaption(p.id, draft.trim());
+                    setEdits((e) => { const n = { ...e }; delete n[p.id]; return n; });
+                  }, 'Caption saved')} />
+                )}
+                <Btn small tone="secondary" label="▲" disabled={i === 0 || busyId !== null} onPress={() => move(i, -1)} />
+                <Btn small tone="secondary" label="▼" disabled={i === photos.length - 1 || busyId !== null} onPress={() => move(i, 1)} />
+                <Btn small tone="danger" label="Remove" disabled={busyId !== null} onPress={() => ask({
+                  title: 'Remove this photo?',
+                  body: `“${p.caption}” comes out of the rotation and its file is deleted.`,
+                  confirmLabel: 'Remove',
+                  destructive: true,
+                  run: async () => {
+                    const r = await deleteBannerPhoto(p);
+                    return r.fileDeleted ? 'Photo removed' : `Photo removed (file left in Storage: ${r.fileNote})`;
+                  },
+                })} />
+              </View>
+            </View>
+          </View>
+        );
+      })}
+
+      <Text style={s.label}>Add a photo</Text>
+      <TextInput
+        style={[cupStyles.input, s.inputFull]}
+        value={caption}
+        onChangeText={setCaption}
+        placeholder="Caption (required), e.g. 2025 Cup Champion — Alan Miller"
+        placeholderTextColor={MUTED}
+        editable={!adding}
+      />
+      <Btn label="Add photo…" busy={adding} disabled={!caption.trim()} onPress={add} />
     </Card>
   );
 }
@@ -354,7 +434,7 @@ function DateTimeField({ value, onChange, disabled }: { value: string; onChange:
 
 const dollarsField = (c: number | null) => (c == null ? '' : String(c / 100));
 
-function SetupTab({ pool, finalists, memberIds, nameOf, done }: TabProps) {
+function SetupTab({ pool, finalists, memberIds, bannerPhotos, nameOf, done }: TabProps) {
   const isDraft = pool.status === 'draft';
   const editableDates = isDraft || pool.status === 'open';
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -427,7 +507,7 @@ function SetupTab({ pool, finalists, memberIds, nameOf, done }: TabProps) {
 
   return (
     <>
-      <BannerCard pool={pool} done={done} />
+      <BannerPhotosCard pool={pool} photos={bannerPhotos} done={done} ask={ask} />
       {editableDates && (
       <>
       <Card
@@ -1108,5 +1188,7 @@ const s = StyleSheet.create({
   attendOn: { color: GREEN, fontWeight: '700', fontSize: 14 },
   inputOff: { backgroundColor: '#F3F3F3', color: '#777' },
   inputFull: { flex: 0 },
-  bannerBtns: { flexDirection: 'row', gap: 10, marginTop: 4 },
+  photoRow: { flexDirection: 'row', gap: 10, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#DDD' },
+  thumb: { width: 64, height: 64, borderRadius: 8, backgroundColor: '#EEE' },
+  photoBtns: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
 });

@@ -8,7 +8,7 @@
  */
 import { getApiBase, getSupabaseAnonKey } from './config';
 import { ApiError, getStoredAccessToken, rpcFetch } from './api';
-import { WINDEX_CUP_GROUP_ID, restGet, type CupPool } from './cup';
+import { WINDEX_CUP_GROUP_ID, restGet, type CupBannerPhoto, type CupPool } from './cup';
 
 const eq = (v: string) => `eq.${encodeURIComponent(v)}`;
 const num = (v: unknown) => (v == null ? null : Number(v));
@@ -192,7 +192,7 @@ async function restWrite(method: 'PATCH' | 'POST' | 'DELETE', path: string, body
 }
 
 export type CupPoolPatch = Partial<
-  Pick<CupPool, 'soft_deadline_at' | 'soft_deadline_cents' | 'closes_at' | 'subject_gross_override' | 'banner_image_url'>
+  Pick<CupPool, 'soft_deadline_at' | 'soft_deadline_cents' | 'closes_at' | 'subject_gross_override'>
 >;
 
 /** cup_pools PATCH (RLS: super admin). The guard trigger freezes stakes / soft-deadline amount once open. */
@@ -200,40 +200,92 @@ export function patchCupPool(poolId: string, patch: CupPoolPatch): Promise<void>
   return restWrite('PATCH', `cup_pools?id=${eq(poolId)}&select=id`, patch, 1);
 }
 
-/**
- * Upload the Cup Betting banner to group-images/cup-banners/{season_id}.jpg
- * (overwrites; Storage policy: super admin) and point cup_pools.banner_image_url
- * at it. The ?v= stamp makes a replaced photo show at once despite caching.
- */
-export async function uploadCupBanner(pool: CupPool, jpeg: Blob): Promise<void> {
+// ---------------------------------------------------------------------------
+// Banner photos (069). Files: group-images/cup-banners/{season_id}/{uuid}.jpg
+// (Storage policy: super admin may insert/update/delete in group-images).
+// ---------------------------------------------------------------------------
+
+const BANNER_BUCKET = 'group-images';
+
+async function storageFetch(method: 'POST' | 'DELETE', objectPath: string, body?: Blob): Promise<Response> {
   const base = getApiBase().replace(/\/functions\/v1\/?$/, '');
   const token = await getStoredAccessToken();
   if (!token) throw new ApiError(401, 'Sign in first');
-  const path = `cup-banners/${encodeURIComponent(pool.season_id)}.jpg`;
-  const res = await fetch(`${base}/storage/v1/object/group-images/${path}`, {
-    method: 'POST',
+  return fetch(`${base}/storage/v1/object/${BANNER_BUCKET}/${objectPath}`, {
+    method,
     headers: {
       Authorization: `Bearer ${token}`,
       apikey: getSupabaseAnonKey() || token,
-      'Content-Type': 'image/jpeg',
-      'x-upsert': 'true',
+      ...(body ? { 'Content-Type': 'image/jpeg' } : {}),
     },
-    body: jpeg,
+    body,
   });
-  if (!res.ok) {
-    const text = await res.text();
-    let msg = text || `HTTP ${res.status}`;
-    try {
-      const j = JSON.parse(text) as { message?: string; error?: string };
-      msg = j.message || j.error || msg;
-    } catch {
-      /* keep text */
-    }
-    throw new ApiError(res.status, `Banner upload failed: ${msg}`);
+}
+
+async function storageError(res: Response): Promise<string> {
+  const text = await res.text();
+  try {
+    const j = JSON.parse(text) as { message?: string; error?: string };
+    return j.message || j.error || text || `HTTP ${res.status}`;
+  } catch {
+    return text || `HTTP ${res.status}`;
   }
-  await patchCupPool(pool.id, {
-    banner_image_url: `${base}/storage/v1/object/public/group-images/${path}?v=${Date.now()}`,
-  });
+}
+
+/** Object path inside the bucket for one of our public URLs, else null (foreign URL: never deleted). */
+function bannerObjectPath(url: string): string | null {
+  const base = getApiBase().replace(/\/functions\/v1\/?$/, '');
+  const prefix = `${base}/storage/v1/object/public/${BANNER_BUCKET}/`;
+  if (!url.startsWith(prefix)) return null;
+  const path = url.slice(prefix.length).split(/[?#]/)[0];
+  return path.startsWith('cup-banners/') ? path : null;
+}
+
+/** Upload the JPEG, then insert the row. If the insert fails, the uploaded file is removed again. */
+export async function addBannerPhoto(pool: CupPool, jpeg: Blob, caption: string, sortOrder: number): Promise<void> {
+  const base = getApiBase().replace(/\/functions\/v1\/?$/, '');
+  const path = `cup-banners/${encodeURIComponent(pool.season_id)}/${globalThis.crypto.randomUUID()}.jpg`;
+  const up = await storageFetch('POST', path, jpeg);
+  if (!up.ok) throw new ApiError(up.status, `Photo upload failed: ${await storageError(up)}`);
+  try {
+    await restWrite('POST', 'cup_pool_banner_photos?select=id', {
+      pool_id: pool.id,
+      image_url: `${base}/storage/v1/object/public/${BANNER_BUCKET}/${path}`,
+      caption,
+      sort_order: sortOrder,
+    }, 1);
+  } catch (e) {
+    await storageFetch('DELETE', path).catch(() => undefined);
+    throw e;
+  }
+}
+
+export function updateBannerCaption(id: string, caption: string): Promise<void> {
+  return restWrite('PATCH', `cup_pool_banner_photos?id=${eq(id)}&select=id`, { caption }, 1);
+}
+
+/** Write sort_order = position for every photo whose position changed. */
+export async function reorderBannerPhotos(photos: CupBannerPhoto[], orderedIds: string[]): Promise<void> {
+  const current = new Map(photos.map((p) => [p.id, p.sort_order]));
+  for (const [i, id] of orderedIds.entries()) {
+    if (current.get(id) !== i) {
+      await restWrite('PATCH', `cup_pool_banner_photos?id=${eq(id)}&select=id`, { sort_order: i }, 1);
+    }
+  }
+}
+
+/** Delete the row, then (best effort) its Storage file. Reports whether the file went too. */
+export async function deleteBannerPhoto(photo: CupBannerPhoto): Promise<{ fileDeleted: boolean; fileNote: string }> {
+  await restWrite('DELETE', `cup_pool_banner_photos?id=${eq(photo.id)}&select=id`, undefined, 1);
+  const path = bannerObjectPath(photo.image_url);
+  if (!path) return { fileDeleted: false, fileNote: 'not a cup-banners file' };
+  try {
+    const res = await storageFetch('DELETE', path);
+    if (res.ok) return { fileDeleted: true, fileNote: '' };
+    return { fileDeleted: false, fileNote: await storageError(res) };
+  } catch (e) {
+    return { fileDeleted: false, fileNote: e instanceof Error ? e.message : String(e) };
+  }
 }
 
 /** cup_pools.subject_gross_override (frozen by the guard once resolved). */
