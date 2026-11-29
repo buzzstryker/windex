@@ -263,11 +263,12 @@ SELECT cup_submit_pick('2026bbbb-0000-0000-0000-000000000000', 'rkzvcxQz6y4cbEG9
 -- ATrain (finalist, subject): pick only, 84.
 RESET ROLE; SELECT t_as('00000000-0000-0000-0000-000000000002'); SET ROLE authenticated;
 SELECT cup_submit_pick('2026bbbb-0000-0000-0000-000000000000', 'bqlxMT63OrpmLySa7nix', 84);
--- Fix 4: a bettor may change their own pick until close (still exactly one row).
-SELECT cup_submit_pick('2026bbbb-0000-0000-0000-000000000000', 'bqlxMT63OrpmLySa7nix', 83);
-SELECT t_eq('pick changed by bettor before close (one row, new value)',
-  (SELECT count(*) || '/' || max(predicted_gross) FROM cup_apool_picks WHERE pool_id = '2026bbbb-0000-0000-0000-000000000000'), '1/83');
-SELECT cup_submit_pick('2026bbbb-0000-0000-0000-000000000000', 'bqlxMT63OrpmLySa7nix', 84);
+-- 067: a pick is final on first submit; a second submit is refused (still one row, first value).
+SELECT t_err('second pick submit refused (locked)',
+  $$SELECT cup_submit_pick('2026bbbb-0000-0000-0000-000000000000', 'bqlxMT63OrpmLySa7nix', 83)$$,
+  'Your ATrain Pool pick is locked');
+SELECT t_eq('locked pick unchanged (one row, first value)',
+  (SELECT count(*) || '/' || max(predicted_gross) FROM cup_apool_picks WHERE pool_id = '2026bbbb-0000-0000-0000-000000000000'), '1/84');
 SELECT t_eq('predicted_gross is an integer column (whole strokes)',
   (SELECT data_type FROM information_schema.columns WHERE table_name = 'cup_apool_picks' AND column_name = 'predicted_gross'),
   'integer');
