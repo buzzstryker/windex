@@ -6,7 +6,7 @@
  * Phone-first: one task per card, big tap targets, no wide tables, a confirm
  * sheet for anything irreversible. Database refusals are shown verbatim.
  */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createElement, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -28,7 +28,14 @@ import {
   type CupProgressRow,
 } from '@/lib/cup';
 import {
+  addAttending,
   closeCupPool,
+  formatPacific,
+  isoToPacificInput,
+  openCupPool,
+  pacificInputToIso,
+  patchCupPool,
+  removeAttending,
   closingOddsText,
   getAllCupPicks,
   getChampionshipRows,
@@ -77,11 +84,14 @@ const ACTION_TEXT: Record<string, string> = {
   resolve: 'Resolved', unresolve: 'Unresolved', settlement_done: 'Settled', settlement_pending: 'Marked pending',
 };
 
-type Tab = 'monitor' | 'close' | 'results' | 'settle' | 'announce';
-const TAB_LABEL: Record<Tab, string> = { monitor: 'Monitor', close: 'Close', results: 'Results', settle: 'Settle', announce: 'Announce' };
+type Tab = 'setup' | 'monitor' | 'close' | 'results' | 'settle' | 'announce';
+const TAB_LABEL: Record<Tab, string> = {
+  setup: 'Setup', monitor: 'Monitor', close: 'Close', results: 'Results', settle: 'Settle', announce: 'Announce',
+};
 
 function tabsFor(status: CupPool['status']): Tab[] {
-  if (status === 'open') return ['monitor', 'close'];
+  if (status === 'draft') return ['setup'];
+  if (status === 'open') return ['monitor', 'close', 'setup'];
   if (status === 'closed') return ['results', 'close', 'monitor', 'announce'];
   if (status === 'resolved' || status === 'settled') return ['settle', 'results', 'announce', 'monitor'];
   return [];
@@ -94,6 +104,8 @@ export type TreasurerViewProps = {
   closed: CupClosedData | null;
   /** The treasurer's own player ids — excluded wherever the self-dealing block applies. */
   myIds: string[];
+  /** Current Windex Cup members (active, not retired) — the Setup attending checklist. */
+  memberIds: string[];
   nameOf: (id: string) => string;
   subjectName: string;
   /** Reload the whole Cup screen (pool status, finalists, tote). */
@@ -116,15 +128,6 @@ export function TreasurerView(props: TreasurerViewProps) {
     await props.onPoolChanged();
   }, [props]);
 
-  if (pool.status === 'draft') {
-    return (
-      <View style={cupStyles.card}>
-        <Text style={cupStyles.cardTitle}>Treasurer</Text>
-        <Text style={cupStyles.cardBody}>The pool is still a draft. Open betting from windex-admin; the treasurer tools appear here once it is open.</Text>
-      </View>
-    );
-  }
-
   return (
     <>
       <View style={s.tabs}>
@@ -135,6 +138,7 @@ export function TreasurerView(props: TreasurerViewProps) {
         ))}
       </View>
       {toast && <View style={s.toast}><Text style={s.toastText}>{toast}</Text></View>}
+      {tab === 'setup' && <SetupTab {...props} done={done} />}
       {tab === 'monitor' && <MonitorTab {...props} done={done} />}
       {tab === 'close' && <CloseTab {...props} done={done} />}
       {tab === 'results' && <ResultsTab {...props} done={done} />}
@@ -263,6 +267,176 @@ function useConfirm(done: (msg: string) => Promise<void>) {
   );
   return { ask, sheet };
 }
+
+// ---------------------------------------------------------------------------
+// Setup: attending checklist (draft), deadlines (draft/open), open betting
+// ---------------------------------------------------------------------------
+
+/** Native date+time picker on the web/PWA (iOS wheel); plain text entry elsewhere. The value is Pacific wall time. */
+function DateTimeField({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled?: boolean }) {
+  if (Platform.OS === 'web') {
+    return createElement('input', {
+      type: 'datetime-local',
+      value,
+      disabled,
+      onChange: (e: { target: { value: string } }) => onChange(e.target.value),
+      style: {
+        fontSize: 18, padding: '10px 12px', border: '1px solid #CCC', borderRadius: 8, width: '100%',
+        boxSizing: 'border-box', background: disabled ? '#F3F3F3' : '#FFF', color: '#1A1A1A', minHeight: 46,
+      },
+    });
+  }
+  return (
+    <TextInput style={cupStyles.input} value={value.replace('T', ' ')} onChangeText={onChange} editable={!disabled}
+      placeholder="YYYY-MM-DD HH:MM" placeholderTextColor={MUTED} />
+  );
+}
+
+const dollarsField = (c: number | null) => (c == null ? '' : String(c / 100));
+
+function SetupTab({ pool, finalists, memberIds, nameOf, done }: TabProps) {
+  const isDraft = pool.status === 'draft';
+  const editableDates = isDraft || pool.status === 'open';
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [listErr, setListErr] = useState<string | null>(null);
+  const [soft, setSoft] = useState(isoToPacificInput(pool.soft_deadline_at));
+  const [amount, setAmount] = useState(dollarsField(pool.soft_deadline_cents));
+  const [bell, setBell] = useState(isoToPacificInput(pool.closes_at));
+  const [saving, setSaving] = useState(false);
+  const [dateErr, setDateErr] = useState<string | null>(null);
+  const { ask, sheet } = useConfirm(done);
+
+  useEffect(() => {
+    setSoft(isoToPacificInput(pool.soft_deadline_at));
+    setAmount(dollarsField(pool.soft_deadline_cents));
+    setBell(isoToPacificInput(pool.closes_at));
+  }, [pool.soft_deadline_at, pool.soft_deadline_cents, pool.closes_at]);
+
+  const attending = new Set(finalists.map((f) => f.player_id));
+  const attendingCount = finalists.filter((f) => !f.scratched_at).length;
+  const rows = isDraft
+    ? Array.from(new Set([...memberIds, ...attending])).sort((a, b) => nameOf(a).localeCompare(nameOf(b)))
+    : finalists.map((f) => f.player_id).sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+  const dirty =
+    soft !== isoToPacificInput(pool.soft_deadline_at) ||
+    bell !== isoToPacificInput(pool.closes_at) ||
+    (isDraft && amount !== dollarsField(pool.soft_deadline_cents));
+
+  const toggle = async (id: string) => {
+    setListErr(null);
+    setBusyId(id);
+    const was = attending.has(id);
+    try {
+      if (was) await removeAttending(pool.id, id);
+      else await addAttending(pool.id, id);
+      await done(`${nameOf(id)} ${was ? 'removed' : 'attending'}`);
+    } catch (e) {
+      setListErr(errText(e));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const saveDates = async () => {
+    setDateErr(null);
+    let patch: Parameters<typeof patchCupPool>[1];
+    try {
+      patch = { soft_deadline_at: pacificInputToIso(soft), closes_at: pacificInputToIso(bell) };
+    } catch (e) {
+      setDateErr(errText(e));
+      return;
+    }
+    if (isDraft) {
+      const a = amount.trim() === '' ? null : Number(amount);
+      if (a != null && (!Number.isInteger(a) || a < 0 || a * 100 > pool.parimutuel_max_cents)) {
+        setDateErr(`Amount must be whole dollars from 0 to ${pool.parimutuel_max_cents / 100}.`);
+        return;
+      }
+      patch.soft_deadline_cents = a == null ? null : a * 100;
+    }
+    setSaving(true);
+    try {
+      await patchCupPool(pool.id, patch);
+      await done('Deadlines saved');
+    } catch (e) {
+      setDateErr(errText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <Card
+        title={`Attending · ${attendingCount}`}
+        hint={isDraft
+          ? 'Playing in the final. Tick everyone who is attending. The list locks once betting opens.'
+          : 'Locked — betting is open. Use Scratch (Monitor) for anyone who will not play.'}
+      >
+        <ErrorLine text={listErr} />
+        {rows.map((id) => {
+          const on = attending.has(id);
+          const f = finalists.find((x) => x.player_id === id);
+          return isDraft ? (
+            <Pressable key={id} style={s.row} disabled={busyId !== null} onPress={() => toggle(id)}>
+              <View style={[s.check, on && s.checkOn]}>
+                {busyId === id ? <ActivityIndicator size="small" color={on ? '#FFF' : OLIVE} /> : on ? <Text style={s.checkMark}>✓</Text> : null}
+              </View>
+              <Text style={s.rowName}>{nameOf(id)}</Text>
+              {on && <Text style={s.attendOn}>Attending</Text>}
+            </Pressable>
+          ) : (
+            <View key={id} style={s.row}>
+              <Text style={[s.rowName, f?.scratched_at ? cupStyles.scratched : null]}>{nameOf(id)}</Text>
+              <Text style={f?.scratched_at ? s.muted : s.attendOn}>{f?.scratched_at ? 'Scratched' : 'Attending'}</Text>
+            </View>
+          );
+        })}
+      </Card>
+
+      <Card title="Deadlines" hint="Pacific time.">
+        <Text style={s.label}>Soft deadline</Text>
+        <DateTimeField value={soft} onChange={setSoft} disabled={!editableDates} />
+        <Text style={s.label}>Amount due by the soft deadline ($){isDraft ? '' : ' — fixed once open'}</Text>
+        <TextInput
+          style={[cupStyles.input, s.inputFull, !isDraft && s.inputOff]}
+          value={amount}
+          onChangeText={(t) => setAmount(t.replace(/[^0-9]/g, ''))}
+          keyboardType="number-pad"
+          maxLength={2}
+          editable={isDraft}
+          placeholder="e.g. 20"
+          placeholderTextColor={MUTED}
+        />
+        <Text style={s.label}>Bell — hard close</Text>
+        <DateTimeField value={bell} onChange={setBell} disabled={!editableDates} />
+        <Text style={[s.muted, { marginTop: 8 }]}>Saved: soft {formatPacific(pool.soft_deadline_at)} · bell {formatPacific(pool.closes_at)}</Text>
+        <ErrorLine text={dateErr} />
+        {editableDates && <Btn label="Save deadlines" busy={saving} disabled={!dirty} onPress={saveDates} />}
+      </Card>
+
+      {isDraft && (
+        <Card title="Open betting" hint="Players see the pool the moment it opens.">
+          {dirty && <Text style={s.warn}>Save the deadlines first.</Text>}
+          <Btn label="Open betting…" disabled={attendingCount === 0 || dirty} onPress={() => ask({
+            title: 'Open betting?',
+            body:
+              `Attending: ${attendingCount}\n` +
+              `Soft deadline: ${formatPacific(pool.soft_deadline_at)}` +
+              (pool.soft_deadline_cents != null ? ` · $${pool.soft_deadline_cents / 100} in` : '') +
+              `\nBell: ${formatPacific(pool.closes_at)}\n\n` +
+              'Attending list locks once open. Stakes and the soft-deadline amount lock too; the dates stay editable until close.',
+            confirmLabel: 'Open betting',
+            run: async () => { await openCupPool(pool.id); return 'Betting is open'; },
+          })} />
+          {attendingCount === 0 && <Text style={s.muted}>Tick who is attending first.</Text>}
+        </Card>
+      )}
+      {sheet}
+    </>
+  );
+}
+
 
 // ---------------------------------------------------------------------------
 // Monitor
@@ -863,4 +1037,10 @@ const s = StyleSheet.create({
   sheetBody: { fontSize: 15, color: '#333', marginTop: 8, lineHeight: 21 },
   sheetBtns: { flexDirection: 'row', gap: 10, marginTop: 8, justifyContent: 'flex-end' },
   reason: { minHeight: 64, textAlignVertical: 'top', flex: 0 },
+  check: { width: 30, height: 30, borderRadius: 7, borderWidth: 2, borderColor: OLIVE, alignItems: 'center', justifyContent: 'center' },
+  checkOn: { backgroundColor: OLIVE },
+  checkMark: { color: '#FFF', fontSize: 18, fontWeight: '800' },
+  attendOn: { color: GREEN, fontWeight: '700', fontSize: 14 },
+  inputOff: { backgroundColor: '#F3F3F3', color: '#777' },
+  inputFull: { flex: 0 },
 });
