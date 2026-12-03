@@ -367,6 +367,17 @@ export function venmoLink(handle: string, netCents: number): string {
 }
 
 export const money = (cents: number) => `$${(Math.abs(cents) / 100).toFixed(2)}`;
+/** Whole dollars when exact ("$142"), cents otherwise ("$141.67"). For the group-chat text. */
+export const moneyShort = (cents: number) => {
+  const c = Math.abs(cents);
+  return c % 100 === 0 ? `$${c / 100}` : `$${(c / 100).toFixed(2)}`;
+};
+
+/** Per-product amounts from the resolved payouts (cup_payouts via get_cup_settlement / cup_preview_payouts). */
+export type CupSplit = { apool_payout_cents: number; parimutuel_payout_cents: number; owed_cents: number };
+/** "ATrain $X · Pari $Y · Owed $Z". */
+export const splitText = (r: CupSplit, fmt: (cents: number) => string = money) =>
+  `ATrain ${fmt(r.apool_payout_cents)} · Pari ${fmt(r.parimutuel_payout_cents)} · Owed ${fmt(r.owed_cents)}`;
 
 const oddsText = (o: number | null) => {
   if (o == null) return 'unbacked';
@@ -395,8 +406,8 @@ export type AnnounceInput = {
   };
   /** Resolved only: closing stakes on the winner(s), bettor → cents. */
   winnerBackers?: { player_id: string; stake_cents: number; payout_cents: number }[];
-  /** Resolved only: everybody's net, any order. */
-  settlement?: { player_id: string; net_cents: number }[];
+  /** Resolved only: everybody's resolved payout split and net, any order. */
+  settlement?: (CupSplit & { player_id: string; net_cents: number })[];
   apoolPicks?: { player_id: string; predicted_gross: number }[];
 };
 
@@ -442,16 +453,20 @@ export function resultsText(a: AnnounceInput): string {
         ? `ATrain Pool: void — ${a.subjectName} was scratched; every pick refunded.`
         : 'ATrain Pool: no picks.');
     } else {
-      const guesses = r.apool_winner_ids
-        .map((id) => {
-          const g = a.apoolPicks?.find((p) => p.player_id === id)?.predicted_gross;
-          return g == null ? a.nameOf(id) : `${a.nameOf(id)} (${g})`;
-        })
-        .join(', ');
+      const n = r.apool_winner_ids.length;
+      const off = r.apool_margin != null ? `, off by ${r.apool_margin}` : '';
       lines.push(
-        `ATrain Pool: ${a.subjectName} shot ${r.actual_gross ?? '?'} gross.`,
-        `Winning guess: ${guesses || 'none'}${r.apool_margin != null ? `, off by ${r.apool_margin}` : ''}. Pot ${money(r.apool_pot_cents)}.`,
+        `ATrain Pool: ${a.subjectName} shot ${r.actual_gross ?? '?'} gross. Pot ${money(r.apool_pot_cents)}.`,
+        n === 0 ? 'Winning guess: none'
+          : n === 1 ? `Winning guess${off}:`
+            : `Winning guesses (${n}-way tie, pot split)${off}:`,
       );
+      // Each winner's dollar payout comes from the resolved payouts (ties already split there).
+      for (const id of r.apool_winner_ids) {
+        const g = a.apoolPicks?.find((p) => p.player_id === id)?.predicted_gross;
+        const paid = a.settlement?.find((x) => x.player_id === id)?.apool_payout_cents;
+        lines.push(`  ${a.nameOf(id)}${g == null ? '' : ` (${g})`}${paid == null ? '' : `: ${moneyShort(paid)}`}`);
+      }
     }
     lines.push('');
   }
@@ -459,12 +474,13 @@ export function resultsText(a: AnnounceInput): string {
     lines.push(`Best bettor: ${names(r.best_bettor_ids)} (${r.best_bettor_net_cents >= 0 ? '+' : '-'}${money(r.best_bettor_net_cents)})`, '');
   }
   lines.push('Settlement:');
-  for (const s of [...(a.settlement ?? [])].sort((x, y) => y.net_cents - x.net_cents)) {
-    lines.push(
-      s.net_cents > 0 ? `  ${a.nameOf(s.player_id)}: Receives ${money(s.net_cents)}`
-        : s.net_cents < 0 ? `  ${a.nameOf(s.player_id)}: Owes ${money(s.net_cents)}`
-          : `  ${a.nameOf(s.player_id)}: Even`,
-    );
+  const sorted = [...(a.settlement ?? [])]
+    .sort((x, y) => y.net_cents - x.net_cents || a.nameOf(x.player_id).localeCompare(a.nameOf(y.player_id)));
+  for (const s of sorted) {
+    const verdict = s.net_cents > 0 ? `Receives ${moneyShort(s.net_cents)}`
+      : s.net_cents < 0 ? `Owes ${moneyShort(s.net_cents)}`
+        : 'Even';
+    lines.push(`${a.nameOf(s.player_id)} – ${splitText(s, moneyShort)} → ${verdict}`);
   }
   lines.push('', 'Venmo payments/requests coming from Buzz.');
   return lines.join('\n');

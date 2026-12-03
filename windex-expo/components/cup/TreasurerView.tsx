@@ -58,6 +58,7 @@ import {
   saveFinishingOrder,
   scratchCupFinalist,
   setCupSettlement,
+  splitText,
   setSubjectGrossOverride,
   shareText,
   addBannerPhoto,
@@ -1075,9 +1076,7 @@ function PayoutCards({ rows, nameOf }: { rows: CupPayoutRow[]; nameOf: (id: stri
             <Text style={s.rowName}>{nameOf(r.player_id)}{r.is_apool_winner ? '  ★' : ''}</Text>
             <NetText cents={r.net_cents} />
           </View>
-          <Text style={s.muted}>
-            ATrain {money(r.apool_payout_cents)} · Pari {money(r.parimutuel_payout_cents)} · Owed {money(r.owed_cents)}
-          </Text>
+          <Text style={s.muted}>{splitText(r)}</Text>
         </View>
       ))}
       <SumLine cents={sum} />
@@ -1138,38 +1137,50 @@ function SettleTab({ pool, myIds, nameOf, done }: TabProps) {
         <ErrorLine text={err} />
         {rows === null && !err && <ActivityIndicator color={OLIVE} />}
       </Card>
-      {(rows ?? []).map((r) => {
-        const mine = myIds.includes(r.player_id);
-        const handle = r.venmo_handle?.trim() || null;
-        const isDone = r.settlement_status === 'done';
-        return (
-          <View key={r.player_id} style={cupStyles.card}>
-            <View style={s.row0}>
-              <Text style={s.personName}>{r.display_name ?? nameOf(r.player_id)}{mine ? ' (you)' : ''}</Text>
-              <NetText cents={r.net_cents} />
-            </View>
-            {/* Once marked done, no Pay/Request button — guards against paying twice. */}
-            {!mine && !isDone && r.net_cents !== 0 && (handle ? (
-              <Btn
-                label={r.net_cents > 0 ? `Pay ${money(r.net_cents)}` : `Request ${money(r.net_cents)}`}
-                tone={r.net_cents > 0 ? 'primary' : 'secondary'}
-                onPress={() => { void Linking.openURL(venmoLink(handle, r.net_cents)); }}
-              />
-            ) : (
-              <Text style={s.warn}>No Venmo handle on file — settle another way.</Text>
-            ))}
-            {mine && <Text style={s.muted}>Your own row — nothing to send.</Text>}
-            {!mine && r.net_cents === 0 && <Text style={s.muted}>Even — nothing to move.</Text>}
-            <Pressable style={[s.doneToggle, isDone && s.doneToggleOn]} disabled={busyId !== null} onPress={() => toggle(r)}>
-              {busyId === r.player_id ? <ActivityIndicator color={isDone ? '#FFF' : OLIVE} /> : (
-                <Text style={[s.doneText, isDone && { color: '#FFF' }]}>{isDone ? '✓ Done' : 'Mark done'}</Text>
-              )}
-            </Pressable>
-          </View>
-        );
-      })}
+      {(rows ?? []).map((r) => (
+        <SettleCard key={r.player_id} r={r} mine={myIds.includes(r.player_id)} busyId={busyId}
+          nameOf={nameOf} onToggle={toggle} />
+      ))}
       {rows && <View style={cupStyles.card}><SumLine cents={sum} /></View>}
     </>
+  );
+}
+
+/** One settlement card: net, the resolved ATrain / Pari / Owed split, Venmo, Done toggle. */
+export function SettleCard({ r, mine, busyId, nameOf, onToggle }: {
+  r: CupSettlementRow;
+  mine: boolean;
+  busyId: string | null;
+  nameOf: (id: string) => string;
+  onToggle: (r: CupSettlementRow) => void;
+}) {
+  const handle = r.venmo_handle?.trim() || null;
+  const isDone = r.settlement_status === 'done';
+  return (
+    <View style={cupStyles.card}>
+      <View style={s.row0}>
+        <Text style={s.personName}>{r.display_name ?? nameOf(r.player_id)}{mine ? ' (you)' : ''}</Text>
+        <NetText cents={r.net_cents} />
+      </View>
+      <Text style={s.muted}>{splitText(r)}</Text>
+      {/* Once marked done, no Pay/Request button — guards against paying twice. */}
+      {!mine && !isDone && r.net_cents !== 0 && (handle ? (
+        <Btn
+          label={r.net_cents > 0 ? `Pay ${money(r.net_cents)}` : `Request ${money(r.net_cents)}`}
+          tone={r.net_cents > 0 ? 'primary' : 'secondary'}
+          onPress={() => { void Linking.openURL(venmoLink(handle, r.net_cents)); }}
+        />
+      ) : (
+        <Text style={s.warn}>No Venmo handle on file — settle another way.</Text>
+      ))}
+      {mine && <Text style={s.muted}>Your own row — nothing to send.</Text>}
+      {!mine && r.net_cents === 0 && <Text style={s.muted}>Even — nothing to move.</Text>}
+      <Pressable style={[s.doneToggle, isDone && s.doneToggleOn]} disabled={busyId !== null} onPress={() => onToggle(r)}>
+        {busyId === r.player_id ? <ActivityIndicator color={isDone ? '#FFF' : OLIVE} /> : (
+          <Text style={[s.doneText, isDone && { color: '#FFF' }]}>{isDone ? '✓ Done' : 'Mark done'}</Text>
+        )}
+      </Pressable>
+    </View>
   );
 }
 
@@ -1203,7 +1214,7 @@ function AnnounceTab({ pool, finalists, closed, nameOf, subjectName }: Treasurer
     }));
     return resultsText({
       pool, nameOf, subjectName, odds, scratched, results, winnerBackers,
-      settlement: settlement.map((x) => ({ player_id: x.player_id, net_cents: x.net_cents })),
+      settlement,
       apoolPicks: picks,
     });
   };
