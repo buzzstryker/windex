@@ -54,7 +54,7 @@ SELECT t_eq('L1 correction changed the pick (one row, new value)',
      FROM cup_apool_picks WHERE pool_id = '5c000004-0000-0000-0000-000000000000' AND player_id = 'p_bk'),
   '1/90');
 SELECT t_eq('L1 correction audited (old 85 -> new 90)',
-  (SELECT action || ':' || target_player_id || ':' || (details ->> 'old') || '->' || (details ->> 'new')
+  (SELECT action || ':' || target_player_id || ':' || (sealed_details ->> 'old') || '->' || (sealed_details ->> 'new')
      FROM cup_pool_audit WHERE pool_id = '5c000004-0000-0000-0000-000000000000' AND action = 'correct_pick'),
   'correct_pick:p_bk:85->90');
 SELECT t_err('L1 bettor still locked after a correction',

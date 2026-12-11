@@ -1,0 +1,115 @@
+# Windex Cup prepaid entry: handoff (Phase 2, database done)
+
+Status as of 2026-12-11. Migrations 072–075 and test 50 are written and committed. **Nothing is applied to production. No app screens are built yet.**
+
+## Built, not deployed
+
+| File | What it does |
+|---|---|
+| `supabase/migrations/072_cup_prepaid_schema.sql` | `cup_pools.payment_model` (added with default `'postpaid'` so the 2026 row takes that value with no UPDATE; the default then switches to `'prepaid'`; historical pools are forced to postpaid). New tables: `cup_entry_items`, `cup_entrants`, `cup_entrant_options`, `cup_entry_lines`, `cup_entry_adjustments`, `cup_payout_sends`, `cup_pool_reconciliation`. Guards, RLS, item seeding, attending → roster sync, and a block on 071 ledger writes for prepaid pools. |
+| `073_cup_prepaid_collection.sql` | Items, roster, opt-ins, Paid, adjustments, overrides, collection list. |
+| `074_cup_prepaid_betting.sql` | Pay to play, open (treasurer auto-paid), close warnings, prepaid close, prepaid post-close scratch. |
+| `075_cup_prepaid_payouts.sql` | Payout lines and list, Mark Sent, prepaid settle, reconciliation, player view, expenses list. |
+| `tests/cup_pool/50_cup_prepaid_tests.sql` | Prepaid suite P1–P9. |
+| `tests/cup_pool/09_legacy_postpaid_default.sql` | Harness: sets the default back to postpaid for tests 10–40. **PGlite only, never production.** |
+| `tests/cup_pool/30_cup_pick_lock_tests.sql` | Fixed: reads `sealed_details` (it was a test bug, not a PGlite limitation). |
+
+Test results on PGlite 0.3 (Postgres 17.5): 063–075 apply cleanly, and tests 10, 20, 30, 40 and 50 all pass. Runner: a `node` script that executes the files in order and skips psql `\` lines; `run.sh` lists the same order for a real Postgres.
+
+## Existing functions regenerated (postpaid body verbatim + a marked prepaid branch)
+
+- **072:** `cup_pools_guard` — payment_model freeze, item lock at first Paid, no delete with paid entries, historical pools forced to postpaid.
+- **074:**
+  - `cup_entries_guard` — pay to play.
+  - `cup_open_pool` — treasurer's own entry auto-paid.
+  - `_cup_close_warnings` — prepaid kinds `attending_unpaid` (blocking), `entrant_unpaid`, `paid_without_apool_pick`; postpaid kinds unchanged.
+  - `_cup_close_core` — dispatches prepaid pools to `_cup_close_prepaid`.
+  - `cup_scratch_finalist` — a closed prepaid pool is not reopened.
+- **075:**
+  - `_cup_refresh_settled` — prepaid branch.
+  - `cup_set_settlement` — refuses prepaid pools.
+  - `cup_unresolve_pool` — prepaid: refused once anything is sent; drops the snapshot.
+  - `cup_extra_expense_add` / `cup_extra_expense_delete` — refused once the payee's payout is sent.
+
+New internal functions (not client-callable): `_cup_is_prepaid`, `_cup_any_paid`, `_cup_pool_year`, `_cup_money`, `_cup_is_attending`, `_cup_entry_adjust`, `_cup_require_prepaid`, `_cup_entry_live_lines`, `_cup_entry_lines_eff`, `_cup_entry_memo`, `_cup_entrant_pay`, `_cup_entrant_autopay_self`, `_cup_items_unlocked`, `_cup_scratch_voided`, `_cup_prepaid_snapshot`, `_cup_close_prepaid`, `_cup_prepaid_payout_rows`, `_cup_payout_memo`, `_cup_reconciliation`, `_cup_prepaid_refresh_settled`.
+
+## RPCs the screens call (all `authenticated`; treasurer = super admin)
+
+Setup and items (treasurer):
+- `cup_entry_item_upsert(p_pool_id uuid, p_item_id uuid|null, p_kind text, p_label text, p_amount_cents bigint, p_sort int default null) → uuid`
+  - `p_item_id` null adds an `attending` or `optional` item.
+  - On the ATrain / Parimutuel rows, the amount sets `cup_pools.apool_stake_cents` / `parimutuel_max_cents`.
+  - Locked once the pool opens or anyone has paid.
+- `cup_entry_item_delete(p_item_id uuid)`
+- `get_cup_entry_items(p_pool_id uuid) → (id, kind, label, amount_cents, applies_to, sort_order, locked)` — readable by the pool's group.
+- Attending stays a direct REST insert/delete on `cup_pool_finalists`, as today. In a prepaid pool that also adds the player to the roster.
+
+Roster and collection (treasurer):
+- `cup_entrant_add(p_pool_id uuid, p_player_id text)`
+- `cup_entrant_remove(p_pool_id uuid, p_player_id text)`
+- `cup_entrant_set_option(p_pool_id uuid, p_player_id text, p_item_id uuid, p_qty int)` — after Paid, the change becomes an adjustment.
+- `get_cup_collection(p_pool_id uuid) → (player_id, display_name, venmo_handle, is_self, attending, scratched, excluded, excluded_reason, has_bet, total_cents, lines jsonb, memo, paid_cents, paid_on, auto_paid, attending_refund, adjustments jsonb[{id,label,qty,amount_cents,reason,created_at,paid_on,auto_paid,memo}])`
+- `cup_entrant_mark_paid(p_pool_id uuid, p_player_id text, p_expected_cents bigint, p_paid_on date default null) → bigint` — refused if the total changed since the list was loaded.
+- `cup_entrant_unmark_paid(p_pool_id uuid, p_player_id text, p_reason text)`
+- `cup_entry_adjustment_set_paid(p_adjustment_id uuid, p_paid boolean, p_paid_on date default null)`
+- `cup_entrant_exclude(p_pool_id uuid, p_player_id text, p_reason text)` / `cup_entrant_unexclude(...)` — the override past the close block.
+- `cup_entrant_set_attending_refund(p_pool_id uuid, p_player_id text, p_on boolean, p_reason text)`
+
+Payouts (treasurer, after resolve):
+- `get_cup_payout_list(p_pool_id uuid) → (player_id, display_name, venmo_handle, is_self, lines jsonb[{kind,label,amount_cents}], total_cents, deduction_cents, receivable_cents, memo, sent_cents, sent_on, stale)`
+- `cup_payout_mark_sent(p_pool_id uuid, p_player_id text, p_expected_cents bigint, p_sent_on date default null) → text` (pool status)
+- `cup_payout_unmark_sent(p_pool_id uuid, p_player_id text, p_reason text) → text`
+- Expenses and reimbursements: existing `cup_extra_expense_add(p_pool_id, p_payee, p_payee_player_id, p_amount_cents, p_paid_on, p_purpose)` / `cup_extra_expense_delete(p_expense_id)`, plus new `get_cup_expenses(p_pool_id uuid) → (id, payee, payee_player_id, amount_cents, paid_on, purpose, payout_sent)`
+
+Reconciliation and player:
+- `get_cup_reconciliation(p_pool_id uuid) → jsonb` — readable by the group.
+  - Prepaid: `{collected{by_item,adjustments_paid,deducted_from_payouts_cents,total_cents}, betting{collected_cents,paid_out,paid_out_cents,balance_cents}, extras{collected_cents,refunded_cents,spent_cents,reimbursed_in_payouts_cents,paid_directly_cents,residual_cents}, paid_out{total_cents,sent_cents,pending_cents}, receivables_open_cents, remaining_cents}`.
+  - Postpaid: `{betting, extras, remaining_cents}`.
+  - Frozen at settle (`frozen_at`).
+- `get_my_cup_entry(p_pool_id uuid) → (player_id, total_cents, lines, paid_cents, paid_on, excluded, adjustments, payout_lines, payout_cents, payout_sent_on)` — returns no rows for postpaid pools.
+- Unchanged: close / resolve / scratch / reopen RPCs. `cup_close_warnings` has the new kinds above; map `attending_unpaid` to text that makes clear it blocks the close.
+
+Venmo links are built in the clients from `venmo_handle`, amount and `memo`. Collection uses `txn=charge` (adjustments use their own `memo`); payouts use `txn=pay`. No link on `is_self` rows.
+
+## Remaining screens
+
+- **windex-admin `/cup-betting`, for prepaid pools:**
+  - Entry items editor and roster/opt-ins (attending checklist exists).
+  - Collection list: total, memo, Request link, Mark Paid with date, adjustments with their own link and Paid, Exclude, attending-refund toggle.
+  - Payout list: lines, Pay link, Mark Sent.
+  - Expense/reimbursement form.
+  - Reconciliation card, also shown read-only for 2026.
+  - Hide the postpaid SettlementCard.
+- **windex-expo:**
+  - `CupPoolView`: prepaid and unpaid → "Your entry" total + breakdown + "Pending payment" in place of the ATrain/Parimutuel cards; after resolve, the payout breakdown. Hide `MyExtrasCard` for prepaid.
+  - `TreasurerView`: Collection and Payout lists (admin's sign-in is a one-hour sessionStorage JWT, too short for phone use); hide Settle and Extras for prepaid; keep them for 2026.
+  - Map the new error texts in `friendlyCupError` / `cupTerms`.
+- **Both:** derive "Windex Cup <year>" in Venmo notes from the season (BACKLOG item), and add `payment_model` to the clients' pool column lists.
+- Terminology: "attending", never "finalist", in user-facing text.
+
+## Locked decisions (Buzz, 2026-12-11)
+
+1. Per-year `payment_model`. 2026 = postpaid, untouched, no backfill. 2027+ = prepaid. No pool-creation path hard-codes a model.
+2. Itemized entry, one total: ATrain $10 and Parimutuel $50 for every bettor, Hat + pizza/beer $40 for attending players, optional add-ons per person (head cover $100). Attending means betting: $100 plus opt-ins. Amounts lock at the first Paid or when the pool opens, whichever comes first.
+3. One Venmo request per person before the event; Mark Paid with a date.
+4. Pay to play. Opt-ins are set before the request. A change after Paid is an adjustment line with its own request and Paid status. Still unpaid at payout time → deducted from that person's own payout; any shortfall → open receivable in reconciliation. A decrease is refunded in the payout pass.
+5. At close, attending: with U = unplaced and S = money voided by scratches, refund min(U, S) and put the rest of U on himself. Not attending: U is refunded.
+6. Scratch: freed money can be re-bet while betting is open. A scratch after close does not reopen; the tickets are voided and backers refunded in the payout pass. The scratched player's own bets on others stand, his unplaced money is refunded, and his hat/pizza/beer is not refunded unless the per-person override is set.
+7. Payouts only, one pass, hub-and-spoke through the treasurer, no netting between people. Each line = winnings + refunds + reimbursements. People owed $0 aren't listed.
+8. Reconciliation per year, kept for posterity. Betting money must reconcile to exactly $0; any extras residual is stated.
+9. "Attending", never "finalist", in user-facing text.
+
+Also decided:
+- A paid bettor with no ATrain pick gets the $10 refunded; the ATrain pot is only the people who picked.
+- The treasurer's own row is auto-paid, has no links, and counts in reconciliation.
+- Attending but unpaid at close is a blocking error. The only way past it is the audited exclude override.
+
+## Deploy steps still pending (in order)
+
+1. Build and type-check the screens listed above.
+2. **Phase 3:** dry run against synthetic 2027 data that reproduces the 2026 field and bets under prepaid rules. Report the per-person payout list and the reconciliation to Buzz **before deploying anything**.
+3. Deploy gate, step one: record `cup_preview_payouts('a802b5a6-30f5-4487-8e81-6bc3815a130e')` (the 2026 pool) on production **before** `db push`.
+4. `npx supabase db push --remote` (072 → 075, in order). Never run `tests/` files against production.
+5. Deploy gate, step two: re-run the 2026 `cup_preview_payouts` and require an exact match. Also confirm the 2026 pool shows `payment_model = 'postpaid'` and the column default is `'prepaid'`.
+6. Optional production smoke test, with synthetic data only and cleaned up by its identifying attributes afterwards (see `windex-api/CLAUDE.md` → Testing).
+7. Deploy windex-admin and windex-expo, and verify each by pulling down the live bundle. Commit, push and deploy are one operation.
