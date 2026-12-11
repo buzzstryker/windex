@@ -359,11 +359,12 @@ export function formatPacific(iso: string | null): string {
 
 export const VENMO_NOTE_ENC = 'Windex%20Cup%202026%20-%20ATrain%20Pool%20%2B%20Parimutuel';
 
-/** net > 0: the treasurer pays them; net < 0: the treasurer requests from them. */
-export function venmoLink(handle: string, netCents: number): string {
+/** net > 0: the treasurer pays them; net < 0: the treasurer requests from them.
+ *  noteEnc: an already-encoded note (default: the betting note). */
+export function venmoLink(handle: string, netCents: number, noteEnc: string = VENMO_NOTE_ENC): string {
   const txn = netCents > 0 ? 'pay' : 'charge';
   const amount = (Math.abs(netCents) / 100).toFixed(2);
-  return `https://venmo.com/${encodeURIComponent(handle.trim().replace(/^@/, ''))}?txn=${txn}&amount=${amount}&note=${VENMO_NOTE_ENC}`;
+  return `https://venmo.com/${encodeURIComponent(handle.trim().replace(/^@/, ''))}?txn=${txn}&amount=${amount}&note=${noteEnc}`;
 }
 
 export const money = (cents: number) => `$${(Math.abs(cents) / 100).toFixed(2)}`;
