@@ -3,7 +3,7 @@
  * deadlines, entry progress, closed results). Data loading, Realtime and the
  * access gate live in app/cup/index.tsx.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Image } from 'expo-image';
 import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -27,6 +27,7 @@ import {
   type CupTicket,
   type CupToteRow,
 } from '@/lib/cup';
+import { dollars, getMyExtras, shortDate, type MyExtrasRow } from '@/lib/cupExtras';
 
 export const OLIVE = '#4B5E2A';
 const MUTED = '#8E8E93';
@@ -80,6 +81,7 @@ export function PoolView(props: PoolViewProps) {
       {!isClosedish && <Deadlines pool={pool} now={props.now} />}
 
       {resolved && <ResolvedSummary {...props} results={props.results!} part="parimutuel" />}
+      {myPlayerId && pool.status !== 'draft' && <MyExtrasCard poolId={pool.id} />}
       {showClosed ? (
         <ClosedResults closed={props.closed!} finalists={props.finalists} nameOf={props.nameOf} />
       ) : (
@@ -581,6 +583,57 @@ export function ErrorCard({ text }: { text: string }) {
   return (
     <View style={cupStyles.errorCard}>
       <Text style={cupStyles.errorText}>{text}</Text>
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// "Your Cup extras" (071): the player's own extras charges, payments and
+// balance. Separate from the betting results; hidden when they have none.
+// ---------------------------------------------------------------------------
+export function MyExtrasCard({ poolId }: { poolId: string }) {
+  const [rows, setRows] = useState<MyExtrasRow[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    getMyExtras(poolId).then((r) => { if (live) setRows(r); }).catch(() => { if (live) setRows([]); });
+    return () => { live = false; };
+  }, [poolId]);
+  if (!rows?.length) return null;
+  return <MyExtrasView rows={rows} />;
+}
+
+export function MyExtrasView({ rows }: { rows: MyExtrasRow[] }) {
+  const charges = rows.filter((r) => r.kind === 'charge');
+  const payments = rows.filter((r) => r.kind === 'payment');
+  const balance = charges.reduce((a, r) => a + r.amount_cents, 0) - payments.reduce((a, r) => a + r.amount_cents, 0);
+  return (
+    <View style={cupStyles.card}>
+      <Text style={cupStyles.cardTitle}>Your Cup extras</Text>
+      {charges.map((r, i) => (
+        <ExtrasLine key={`c${i}`} label={`${r.label}${r.qty && r.qty > 1 ? ` ×${r.qty}` : ' ×1'}`} value={dollars(r.amount_cents)} />
+      ))}
+      {payments.map((r, i) => (
+        <ExtrasLine key={`p${i}`} label={`${r.amount_cents < 0 ? 'Refunded' : 'Paid'} ${shortDate(r.on_date)}`}
+          value={`${r.amount_cents < 0 ? '+' : '−'}${dollars(r.amount_cents)}`} />
+      ))}
+      <View style={[cupStyles.deadlineRow, { borderTopWidth: 1, borderTopColor: '#E5E5E5', marginTop: 8, paddingTop: 8 }]}>
+        <Text style={[cupStyles.cardBody, cupStyles.bold, { flex: 1, marginTop: 0 }]}>Balance</Text>
+        <Text style={[cupStyles.cardBody, cupStyles.bold, { marginTop: 0, color: balance > 0 ? '#C62828' : '#2E7D32' }]}>
+          {balance > 0 ? `You owe ${dollars(balance)}` : balance < 0 ? `Credit ${dollars(balance)}` : '$0 · settled ✓'}
+        </Text>
+      </View>
+      <Text style={cupStyles.hint}>
+        {balance > 0 ? 'Buzz will send a Venmo request.' : balance < 0 ? 'Buzz will Venmo you the credit.' : 'Merch, pizza, beer — separate from your betting results.'}
+      </Text>
+    </View>
+  );
+}
+
+function ExtrasLine({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={cupStyles.deadlineRow}>
+      <Text style={[cupStyles.cardBody, { flex: 1, marginTop: 0 }]}>{label}</Text>
+      <Text style={[cupStyles.cardBody, { marginTop: 0, fontVariant: ['tabular-nums'] }]}>{value}</Text>
     </View>
   );
 }
