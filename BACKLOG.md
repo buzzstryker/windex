@@ -163,6 +163,10 @@
 
 - [ ] **Admin UI has no `gross_score` field for championship results.** `replace_finishing_order` (migration 050) accepts `gross_score` / `net_score` per row, but windex-admin (`src/api/championshipResults.ts`, `EditChampionshipResultsModal.tsx`) never sends them, so `championship_results.gross_score` is never populated from the app. The A-Pool resolves on the subject's championship gross, so until the admin field exists the interim source is `cup_pools.subject_gross_override` (resolve/preview refuse if both are set and differ).
 
+- [ ] **Derive "Windex Cup <year>" in both Venmo notes from the pool's season.** Both notes are hard-coded to 2026: the betting note `VENMO_NOTE_ENC` (`windex-expo/lib/cupTreasurer.ts`, also used by windex-admin `CupTreasurer.tsx` via its own `venmoLink`) and the extras note `EXTRAS_VENMO_NOTE` (`windex-expo/lib/cupExtras.ts`). Build the year from the pool's season (`cup_pools.season_id` → `seasons.end_date` year) and pass the encoded note into `venmoLink(handle, cents, noteEnc)`. Must land before the 2027 pool's settlement. Logged 2026-12-10.
+
+- [ ] **Run `windex-api/tests/cup_pool/run.sh` on real Postgres.** Migration 071 (Cup Extras) and `40_cup_extras_tests.sql` were only verified on PGlite (2026-12-10): 063–067 + 071 + tests 10, 20, 40 passed. Test 30 fails on PGlite with or without 071 ("L1 correction audited … got <NULL>"), which looks like a PGlite quirk but is unconfirmed. No Postgres / WSL / Docker on Buzz's machine at the time. Run the full suite (00 → 40) once a Postgres 16 is available, and confirm 30 passes there.
+
 - [ ] **Post-Cup work (Windex Cup betting).** History / career screens (posterity per pool + `get_cup_career`), treasurer reopen / correct-pick UI (`cup_reopen_pool`, `cup_correct_pick`, `cup_proxy_pick`, `cup_void_ticket`), and the historical backfill of the 2023 and 2025 pools (alias map in chat).
 
 ## Auth
