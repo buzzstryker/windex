@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local test for migrations 063-067 (Windex Cup betting) on a throwaway Postgres 16.
+# Local test for migrations 063-067 + 071 (Windex Cup betting + extras) on a throwaway Postgres 16.
 # Never touches Supabase. Usage: bash windex-api/tests/cup_pool/run.sh
 set -euo pipefail
 
@@ -12,7 +12,7 @@ if [ "$(id -u)" = "0" ]; then
   # initdb refuses to run as root; re-run as the postgres OS user.
   WORK="$(mktemp -d)"; chown postgres "$WORK"
   cp -r "$DIR" "$WORK/tests"; mkdir -p "$WORK/mig"
-  cp "$MIG"/063_*.sql "$MIG"/064_*.sql "$MIG"/065_*.sql "$MIG"/066_*.sql "$MIG"/067_*.sql "$WORK/mig/"
+  cp "$MIG"/063_*.sql "$MIG"/064_*.sql "$MIG"/065_*.sql "$MIG"/066_*.sql "$MIG"/067_*.sql "$MIG"/071_*.sql "$WORK/mig/"
   chown -R postgres "$WORK"
   exec runuser -u postgres -- env PG_BIN="$BIN" CUP_PGPORT="$PORT" CUP_MIG="$WORK/mig" \
     bash "$WORK/tests/run.sh"
@@ -30,8 +30,9 @@ PSQL=("$BIN/psql" -X -q -h "$SOCK" -p "$PORT" -U postgres -v ON_ERROR_STOP=1)
 
 run() { echo "== $(basename "$1")"; "${PSQL[@]}" -d cup_test -f "$1"; }
 run "$DIR/00_supabase_stub.sql"
-for f in "$MIG"/063_*.sql "$MIG"/064_*.sql "$MIG"/065_*.sql "$MIG"/066_*.sql "$MIG"/067_*.sql; do run "$f"; done
+for f in "$MIG"/063_*.sql "$MIG"/064_*.sql "$MIG"/065_*.sql "$MIG"/066_*.sql "$MIG"/067_*.sql "$MIG"/071_*.sql; do run "$f"; done
 run "$DIR/10_cup_pool_tests.sql"
 run "$DIR/20_cup_scratch_tests.sql"
 run "$DIR/30_cup_pick_lock_tests.sql"
+run "$DIR/40_cup_extras_tests.sql"
 echo "== ALL CUP POOL TESTS PASSED"
