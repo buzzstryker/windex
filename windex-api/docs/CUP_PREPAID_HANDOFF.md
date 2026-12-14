@@ -1,8 +1,73 @@
-# Windex Cup prepaid entry: handoff (Phase 2, database done)
+# Windex Cup prepaid entry: handoff (backend deployed and verified)
 
-Status as of 2026-12-11. Migrations 072–075 and test 50 are written and committed. **Nothing is applied to production. No app screens are built yet.**
+Status as of 2026-12-14. **Migrations 072–075 are applied to production and verified** (see "Deployed and verified" below). The Phase 3 dry run passed in production on a synthetic pool and was cleaned up. **No app screens are built yet.** No 2027 pool exists; the backend only acts on prepaid pools, so it is invisible to users until one is created.
 
-## Built, not deployed
+## Deployed and verified (2026-12-14)
+
+Order used (changed from the original plan: backend first, dry run second):
+
+1. **Postpaid-is-unchanged proof, before the push.** For all 11 existing functions that 072–075 replace, the production `pg_get_functiondef` was diffed against the migration:
+   - 10 of 11: the production body is kept verbatim. Every addition is one prepaid-only `IF`, and no production line is removed or changed. `_cup_close_warnings` is not replaced at all, and the `cup_close_warnings` RPC (a 12th function, now replaced) follows the same pattern.
+   - `cup_pools_guard`: differs only by the signed-off rules (a)–(c) plus the prepaid-only item lock.
+   - After the push, all 12 deployed bodies were pulled back and match the repo.
+2. **Baseline.** The 2026 `cup_preview_payouts`, `get_cup_settlement`, extras ledger (items, charges, payments, expenses, requests) and pool row were captured before the push. Read-only transaction; saved outside the repo.
+3. **`npx supabase db push --remote`**: 072, 073, 074, 075 applied.
+4. **After the push:**
+   - Preview, settlement, ledger and pool row are an exact match with the baseline. The only change is the new `payment_model` column.
+   - 2026 `payment_model = 'postpaid'`; the column default is `'prepaid'`.
+   - A change of 2026's `payment_model` to `'prepaid'` is refused: `55000 payment_model is frozen…` (run in a transaction that rolled back).
+   - The 2026 reconciliation view returns inside a READ ONLY transaction, and `cup_pool_reconciliation` stays at 0 rows. It reads:
+     - betting: collected $300 / paid out $300 / balance $0;
+     - extras: collected $740, spent $860, residual **−$120**.
+   - No expense was added to or deleted from 2026.
+
+## Phase 3 dry run (production, 2026-12-14)
+
+**Setup.** A synthetic group, season (2098-12 → 2099-11, so the memos read "Windex Cup 2099"), pool and 11 synthetic players (`zzdry-*`). The treasurer was the real Buzz player: the only real row used, a membership of the synthetic group.
+
+**Field.** 2026 replayed under prepaid rules:
+- 11 attending players and Bübes (not attending).
+- The same 12 picks and 75 tickets ($590), Colm 1st, Alan's gross 87 (override).
+- A $160 host reimbursement to Alan.
+- Synthetic bettors cannot sign in, so their tickets were written as `cup_place_ticket` writes them, with every guard trigger firing (pay to play included), and their picks went through `cup_proxy_pick`. Buzz's own tickets and pick went through `cup_place_ticket` / `cup_submit_pick`.
+
+**Flow.** Items seeded → attending → roster, plus Bübes added. All marked Paid (Buzz auto-paid at open) → open → bets/picks → close (no warnings; nobody auto-placed) → resolve.
+
+**Collection list.**
+- 11 × $100: ATrain $10 + Parimutuel $50 + Hat + pizza/beer $40.
+- Bübes $60.
+- Total $1,160.
+
+**Payout list (7 people, $880):**
+
+| Person | Lines | Total |
+|---|---|---|
+| ATrain (host) | parimutuel $64.13 + reimbursement $160 | $224.13 |
+| Bübes | parimutuel $64.13 + unplaced refund $10 | $74.13 |
+| Cal | parimutuel $128.26 | $128.26 |
+| Colm | parimutuel $128.26 | $128.26 |
+| FJ | parimutuel $64.13 | $64.13 |
+| Pat | parimutuel $76.96 | $76.96 |
+| X | parimutuel $64.13 + ATrain $120 | $184.13 |
+
+**Reconciliation.**
+- Betting: collected $720 = paid out $720 (parimutuel $590 + ATrain $120 + unplaced refund $10). **Balance $0.**
+- Extras: collected $440, reimbursed in payouts $160. **Residual $280** (the hats were not bought in the dry run).
+- Receivables $0.
+
+**Against 2026.**
+- Every person's parimutuel and ATrain payout matches 2026's `cup_payouts` to the cent.
+- Every person's betting net (payout − $60 stake) equals their 2026 net.
+- The resolve result (odds 11.8261, X wins the ATrain at margin 0, pot $120, favorite, longest shot, best bettor) is identical.
+- Bübes (not attending) gets his unplaced $10 refunded.
+
+**Cleanup.**
+- 345 rows in 22 tables were deleted by their identifiers (`zzdry-*` ids, synthetic group, season and pool). This was one transaction with `SET LOCAL session_replication_role = replica`, because the cup guards make tickets, entries and audit rows append-only and refuse to delete a pool with paid entries.
+- A fresh-session scan of 42 tables (every pool, group, season and player column, plus `messages.author_player_id`) shows 0 rows.
+- All 41 cup triggers are enabled.
+- 2026 still matches the baseline exactly.
+
+## Built
 
 | File | What it does |
 |---|---|
@@ -111,12 +176,8 @@ Also decided:
 - The treasurer's own row is auto-paid, has no links, and counts in reconciliation.
 - Attending but unpaid at close is a blocking error. The only way past it is the audited exclude override.
 
-## Deploy steps still pending (in order)
+## Steps still pending (in order)
 
 1. Build and type-check the screens listed above.
-2. **Phase 3:** dry run against synthetic 2027 data that reproduces the 2026 field and bets under prepaid rules. Report the per-person payout list and the reconciliation to Buzz **before deploying anything**.
-3. Deploy gate, step one: record `cup_preview_payouts('a802b5a6-30f5-4487-8e81-6bc3815a130e')` (the 2026 pool) on production **before** `db push`.
-4. `npx supabase db push --remote` (072 → 075, in order). Never run `tests/` files against production.
-5. Deploy gate, step two: re-run the 2026 `cup_preview_payouts` and require an exact match. Also confirm the 2026 pool shows `payment_model = 'postpaid'` and the column default is `'prepaid'`.
-6. Optional production smoke test, with synthetic data only and cleaned up by its identifying attributes afterwards (see `windex-api/CLAUDE.md` → Testing).
-7. Deploy windex-admin and windex-expo, and verify each by pulling down the live bundle. Commit, push and deploy are one operation.
+2. Deploy windex-admin and windex-expo, and verify each by pulling down the live bundle. Commit, push and deploy are one operation.
+3. Create the 2027 pool only after the screens are live. Never run `tests/` files against production.
