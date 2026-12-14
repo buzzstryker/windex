@@ -90,6 +90,12 @@ SELECT t_pick('01', '2027aaaa-0000-0000-0000-000000000000', 'rkzvcxQz6y4cbEG9Ja8
 \echo '############ P4. Scratch while open; close blocked by attending-but-unpaid; override ############'
 SELECT t_as('00000000-0000-0000-0000-000000000001'); SET ROLE authenticated;
 SELECT cup_scratch_finalist('2027aaaa-0000-0000-0000-000000000000', 'p_colm', 'Colm out: back');
+SELECT t_eq('P4 cup_close_warnings RPC returns the prepaid kinds only',
+  (SELECT string_agg(DISTINCT kind, ',' ORDER BY kind) FROM cup_close_warnings('2027aaaa-0000-0000-0000-000000000000')
+    WHERE kind NOT IN ('attending_unpaid', 'entrant_unpaid', 'paid_without_apool_pick')), NULL);
+SELECT t_eq('P4 cup_close_warnings RPC flags Chris attending_unpaid',
+  (SELECT count(*)::text FROM cup_close_warnings('2027aaaa-0000-0000-0000-000000000000')
+    WHERE kind = 'attending_unpaid' AND player_id = 'a4SKiEpE8tWxPptWvXNU'), '1');
 SELECT t_err('P4 close blocked: Chris attending, unpaid',
   $$SELECT cup_close_pool('2027aaaa-0000-0000-0000-000000000000')$$, 'attending but unpaid: Chris');
 SELECT cup_entrant_exclude('2027aaaa-0000-0000-0000-000000000000', 'a4SKiEpE8tWxPptWvXNU', 'Chris never paid; not betting this year');

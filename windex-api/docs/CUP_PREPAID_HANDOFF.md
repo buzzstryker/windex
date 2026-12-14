@@ -18,20 +18,27 @@ Test results on PGlite 0.3 (Postgres 17.5): 063–075 apply cleanly, and tests 1
 
 ## Existing functions regenerated (postpaid body verbatim + a marked prepaid branch)
 
-- **072:** `cup_pools_guard` — payment_model freeze, item lock at first Paid, no delete with paid entries, historical pools forced to postpaid.
+Each function below keeps its production body verbatim; every addition sits inside one prepaid-only `IF` (checked line by line against `pg_get_functiondef` on production, 2026-12-14). Production stored most of these bodies with CRLF line endings; the new definitions are LF, the text is otherwise identical.
+
+**The one intentional exception — `cup_pools_guard` (072).** Signed off by Buzz 2026-12-14. Three rules apply to every pool, 2026 included:
+  - (a) DELETE is refused when paid `cup_entrants` rows exist.
+  - (b) A historical INSERT is forced to `payment_model = 'postpaid'`.
+  - (c) `payment_model` is frozen once the pool leaves draft or anyone has paid.
+  The prepaid item lock at the first Paid is a prepaid-only branch.
+
 - **074:**
   - `cup_entries_guard` — pay to play.
   - `cup_open_pool` — treasurer's own entry auto-paid.
-  - `_cup_close_warnings` — prepaid kinds `attending_unpaid` (blocking), `entrant_unpaid`, `paid_without_apool_pick`; postpaid kinds unchanged.
+  - `cup_close_warnings` (RPC) — a prepaid pool returns the new `_cup_close_warnings_prepaid` kinds: `attending_unpaid` (blocking), `entrant_unpaid`, `paid_without_apool_pick`. `_cup_close_warnings` itself is **not** replaced (a `LANGUAGE sql` function cannot hold an `IF`); `_cup_close_prepaid` calls the prepaid kinds directly.
   - `_cup_close_core` — dispatches prepaid pools to `_cup_close_prepaid`.
-  - `cup_scratch_finalist` — a closed prepaid pool is not reopened.
+  - `cup_scratch_finalist` — one prepaid branch: a closed prepaid pool is not reopened (tickets voided in place, snapshot rebuilt).
 - **075:**
   - `_cup_refresh_settled` — prepaid branch.
   - `cup_set_settlement` — refuses prepaid pools.
   - `cup_unresolve_pool` — prepaid: refused once anything is sent; drops the snapshot.
-  - `cup_extra_expense_add` / `cup_extra_expense_delete` — refused once the payee's payout is sent.
+  - `cup_extra_expense_add` / `cup_extra_expense_delete` — prepaid: refused once the payee's payout is sent.
 
-New internal functions (not client-callable): `_cup_is_prepaid`, `_cup_any_paid`, `_cup_pool_year`, `_cup_money`, `_cup_is_attending`, `_cup_entry_adjust`, `_cup_require_prepaid`, `_cup_entry_live_lines`, `_cup_entry_lines_eff`, `_cup_entry_memo`, `_cup_entrant_pay`, `_cup_entrant_autopay_self`, `_cup_items_unlocked`, `_cup_scratch_voided`, `_cup_prepaid_snapshot`, `_cup_close_prepaid`, `_cup_prepaid_payout_rows`, `_cup_payout_memo`, `_cup_reconciliation`, `_cup_prepaid_refresh_settled`.
+New internal functions (not client-callable): `_cup_close_warnings_prepaid`, `_cup_is_prepaid`, `_cup_any_paid`, `_cup_pool_year`, `_cup_money`, `_cup_is_attending`, `_cup_entry_adjust`, `_cup_require_prepaid`, `_cup_entry_live_lines`, `_cup_entry_lines_eff`, `_cup_entry_memo`, `_cup_entrant_pay`, `_cup_entrant_autopay_self`, `_cup_items_unlocked`, `_cup_scratch_voided`, `_cup_prepaid_snapshot`, `_cup_close_prepaid`, `_cup_prepaid_payout_rows`, `_cup_payout_memo`, `_cup_reconciliation`, `_cup_prepaid_refresh_settled`.
 
 ## RPCs the screens call (all `authenticated`; treasurer = super admin)
 

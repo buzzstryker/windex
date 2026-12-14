@@ -508,11 +508,13 @@ BEGIN
               WHERE pool_id = p_pool_id AND settlement_status = 'done' AND NOT done_auto) THEN
     RAISE EXCEPTION 'cup_unresolve: settlements already marked done; mark them pending first' USING ERRCODE = '55000';
   END IF;
-  -- 075: prepaid — refused once any payout has been sent.
-  IF EXISTS (SELECT 1 FROM public.cup_payout_sends WHERE pool_id = p_pool_id) THEN
-    RAISE EXCEPTION 'cup_unresolve: payouts already marked sent; unmark them first' USING ERRCODE = '55000';
+  -- 075: prepaid — refused once any payout has been sent; drops the reconciliation snapshot.
+  IF v_pool.payment_model = 'prepaid' THEN
+    IF EXISTS (SELECT 1 FROM public.cup_payout_sends WHERE pool_id = p_pool_id) THEN
+      RAISE EXCEPTION 'cup_unresolve: payouts already marked sent; unmark them first' USING ERRCODE = '55000';
+    END IF;
+    DELETE FROM public.cup_pool_reconciliation WHERE pool_id = p_pool_id;
   END IF;
-  DELETE FROM public.cup_pool_reconciliation WHERE pool_id = p_pool_id;
   DELETE FROM public.cup_payouts      WHERE pool_id = p_pool_id;
   DELETE FROM public.cup_pool_results WHERE pool_id = p_pool_id;
   PERFORM set_config('windex.cup_rpc', 'on', true);
@@ -535,9 +537,11 @@ DECLARE
 BEGIN
   PERFORM public._cup_require_treasurer('cup_extra_expense_add');
   PERFORM public._cup_extras_require_pool(p_pool_id);
-  -- 075: a reimbursement cannot change a payout that was already sent.
-  IF EXISTS (SELECT 1 FROM public.cup_payout_sends WHERE pool_id = p_pool_id AND player_id = nullif(p_payee_player_id, '')) THEN
-    RAISE EXCEPTION 'cup_extra_expense_add: %''s payout was already sent; unmark it first', p_payee_player_id USING ERRCODE = '55000';
+  -- 075: prepaid — a reimbursement cannot change a payout that was already sent.
+  IF public._cup_is_prepaid(p_pool_id) THEN
+    IF EXISTS (SELECT 1 FROM public.cup_payout_sends WHERE pool_id = p_pool_id AND player_id = nullif(p_payee_player_id, '')) THEN
+      RAISE EXCEPTION 'cup_extra_expense_add: %''s payout was already sent; unmark it first', p_payee_player_id USING ERRCODE = '55000';
+    END IF;
   END IF;
   INSERT INTO public.cup_extra_expenses (pool_id, payee, payee_player_id, amount_cents, paid_on, purpose, created_by)
   VALUES (p_pool_id, trim(p_payee), nullif(p_payee_player_id, ''), p_amount_cents, COALESCE(p_paid_on, current_date),
@@ -560,10 +564,12 @@ DECLARE
   v public.cup_extra_expenses;
 BEGIN
   PERFORM public._cup_require_treasurer('cup_extra_expense_delete');
-  -- 075: a reimbursement cannot change a payout that was already sent.
-  IF EXISTS (SELECT 1 FROM public.cup_extra_expenses x JOIN public.cup_payout_sends s
-                ON s.pool_id = x.pool_id AND s.player_id = x.payee_player_id WHERE x.id = p_expense_id) THEN
-    RAISE EXCEPTION 'cup_extra_expense_delete: the payee''s payout was already sent; unmark it first' USING ERRCODE = '55000';
+  -- 075: prepaid — a reimbursement cannot change a payout that was already sent.
+  IF public._cup_is_prepaid((SELECT x.pool_id FROM public.cup_extra_expenses x WHERE x.id = p_expense_id)) THEN
+    IF EXISTS (SELECT 1 FROM public.cup_extra_expenses x JOIN public.cup_payout_sends s
+                  ON s.pool_id = x.pool_id AND s.player_id = x.payee_player_id WHERE x.id = p_expense_id) THEN
+      RAISE EXCEPTION 'cup_extra_expense_delete: the payee''s payout was already sent; unmark it first' USING ERRCODE = '55000';
+    END IF;
   END IF;
   DELETE FROM public.cup_extra_expenses WHERE id = p_expense_id RETURNING * INTO v;
   IF v.id IS NULL THEN

@@ -6,8 +6,10 @@
 --   cup_entries_guard     pay to play: no pick or bet until marked Paid (covers
 --                         cup_submit_pick, cup_place_ticket, cup_proxy_pick).
 --   cup_open_pool         the treasurer's own entry is paid automatically.
---   _cup_close_warnings   prepaid kinds: attending_unpaid (BLOCKING),
---                         entrant_unpaid, paid_without_apool_pick.
+--   cup_close_warnings    (RPC) a prepaid pool reads the new
+--                         _cup_close_warnings_prepaid kinds: attending_unpaid
+--                         (BLOCKING), entrant_unpaid, paid_without_apool_pick.
+--                         _cup_close_warnings itself is not replaced.
 --   _cup_close_core       dispatches a prepaid pool to _cup_close_prepaid.
 --   cup_scratch_finalist  a closed prepaid pool is not reopened and re-closed:
 --                         the tickets are voided in place, the snapshot rebuilt,
@@ -102,29 +104,17 @@ END;
 $$;
 
 -- 3. Close warnings
-CREATE OR REPLACE FUNCTION public._cup_close_warnings(p_pool_id UUID)
+-- _cup_close_warnings (the postpaid kinds) is NOT replaced: it stays exactly as
+-- 066 left it. Prepaid pools get their own kinds here, reached through the
+-- cup_close_warnings RPC's prepaid branch and directly from _cup_close_prepaid.
+CREATE OR REPLACE FUNCTION public._cup_close_warnings_prepaid(p_pool_id UUID)
 RETURNS TABLE (kind TEXT, player_id TEXT)
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
-  -- Attending finalist who has not entered at all (gets no auto-placement, owes $0).
-  SELECT 'attendee_not_entered', f.player_id
-    FROM public.cup_pool_finalists f
-   WHERE f.pool_id = p_pool_id AND f.is_attending AND f.scratched_at IS NULL
-     AND NOT public._cup_is_prepaid(p_pool_id)
-     AND NOT EXISTS (SELECT 1 FROM public.cup_entries e WHERE e.pool_id = f.pool_id AND e.player_id = f.player_id)
-  UNION ALL
-  -- Entrant without an A-Pool pick (excluded from the A-Pool if still missing at close).
-  SELECT 'entrant_without_apool_pick', e.player_id
-    FROM public.cup_entries e
-    JOIN public.cup_pools p ON p.id = e.pool_id
-   WHERE e.pool_id = p_pool_id AND p.apool_stake_cents > 0 AND NOT public._cup_apool_void(p_pool_id)
-     AND p.payment_model = 'postpaid'
-     AND NOT EXISTS (SELECT 1 FROM public.cup_apool_picks k WHERE k.pool_id = e.pool_id AND k.player_id = e.player_id)
-  UNION ALL
-  -- 074 prepaid. BLOCKING: attending, not paid, not removed from betting.
+  -- BLOCKING: attending, not paid, not removed from betting.
   SELECT 'attending_unpaid', f.player_id
     FROM public.cup_pool_finalists f
     JOIN public.cup_pools p ON p.id = f.pool_id AND p.payment_model = 'prepaid'
@@ -132,14 +122,14 @@ AS $$
    WHERE f.pool_id = p_pool_id AND f.scratched_at IS NULL
      AND (e.player_id IS NULL OR (e.paid_at IS NULL AND e.excluded_at IS NULL))
   UNION ALL
-  -- 074 prepaid. Not attending and not paid: simply not betting this year.
+  -- Not attending and not paid: simply not betting this year.
   SELECT 'entrant_unpaid', e.player_id
     FROM public.cup_entrants e
     JOIN public.cup_pools p ON p.id = e.pool_id AND p.payment_model = 'prepaid'
    WHERE e.pool_id = p_pool_id AND e.paid_at IS NULL AND e.excluded_at IS NULL
      AND NOT public._cup_is_attending(e.pool_id, e.player_id)
   UNION ALL
-  -- 074 prepaid. Paid but no ATrain pick: the stake is refunded in the payout pass.
+  -- Paid but no ATrain pick: the stake is refunded in the payout pass.
   SELECT 'paid_without_apool_pick', e.player_id
     FROM public.cup_entrants e
     JOIN public.cup_pools p ON p.id = e.pool_id AND p.payment_model = 'prepaid'
@@ -147,6 +137,25 @@ AS $$
      AND NOT public._cup_apool_void(p_pool_id)
      AND NOT EXISTS (SELECT 1 FROM public.cup_apool_picks k WHERE k.pool_id = e.pool_id AND k.player_id = e.player_id)
   ORDER BY 1, 2;
+$$;
+
+-- The treasurer's close-warnings RPC: 064 body + a prepaid branch.
+CREATE OR REPLACE FUNCTION public.cup_close_warnings(p_pool_id UUID)
+RETURNS TABLE (kind TEXT, player_id TEXT)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  PERFORM public._cup_require_treasurer('cup_close_warnings');
+  -- 074: a prepaid pool has its own warning kinds.
+  IF public._cup_is_prepaid(p_pool_id) THEN
+    RETURN QUERY SELECT * FROM public._cup_close_warnings_prepaid(p_pool_id);
+    RETURN;
+  END IF;
+  RETURN QUERY SELECT * FROM public._cup_close_warnings(p_pool_id);
+END;
 $$;
 
 -- 4. Prepaid close
@@ -287,7 +296,7 @@ BEGIN
   END IF;
 
   SELECT string_agg(COALESCE(pl.display_name, w.player_id), ', ' ORDER BY pl.display_name, w.player_id) INTO v_blocked
-    FROM public._cup_close_warnings(p_pool_id) w LEFT JOIN public.players pl ON pl.id = w.player_id
+    FROM public._cup_close_warnings_prepaid(p_pool_id) w LEFT JOIN public.players pl ON pl.id = w.player_id
    WHERE w.kind = 'attending_unpaid';
   IF v_blocked IS NOT NULL THEN
     RAISE EXCEPTION 'cup_close: attending but unpaid: %. Mark them Paid, or remove them from betting for the year.', v_blocked
@@ -296,7 +305,7 @@ BEGIN
 
   v_void := public._cup_apool_void(p_pool_id);
   SELECT COALESCE(jsonb_agg(jsonb_build_object('kind', w.kind, 'player_id', w.player_id)), '[]'::jsonb)
-    INTO v_warnings FROM public._cup_close_warnings(p_pool_id) w;
+    INTO v_warnings FROM public._cup_close_warnings_prepaid(p_pool_id) w;
 
   PERFORM set_config('windex.cup_close', 'on', true);
   INSERT INTO public.cup_entries (pool_id, player_id, created_by, created_at)
@@ -490,7 +499,6 @@ DECLARE
   v_cents    BIGINT;
   v_close    JSONB;
   v_void     BOOLEAN;
-  v_prepaid  BOOLEAN;
 BEGIN
   PERFORM public._cup_require_treasurer('cup_scratch_finalist');
   PERFORM public._cup_require_reason(p_reason);
@@ -520,10 +528,45 @@ BEGIN
   END IF;
 
   v_was := v_pool.status;
-  v_prepaid := v_pool.payment_model = 'prepaid';
-  -- 074: a closed PREPAID pool is not reopened. Its tickets on the scratched player
-  -- are voided in place and the snapshot rebuilt; backers are refunded in the payout pass.
-  IF v_was = 'closed' AND NOT v_prepaid THEN
+  -- 074: prepaid. A closed prepaid pool is not reopened: its tickets on the scratched
+  -- player are voided in place and the snapshot rebuilt; backers are refunded in the
+  -- payout pass. Everything after this block is the postpaid scratch, unchanged.
+  IF v_pool.payment_model = 'prepaid' THEN
+    PERFORM set_config('windex.cup_rpc', 'on', true);
+    UPDATE public.cup_pool_finalists SET scratched_at = now(), scratched_by = auth.uid()
+     WHERE pool_id = p_pool_id AND player_id = p_player_id;
+    PERFORM set_config('windex.cup_treasurer', 'on', true);
+    IF v_was = 'closed' THEN
+      PERFORM set_config('windex.cup_close', 'on', true);   -- the pool stays closed: bypass the window check
+    END IF;
+    WITH ins AS (
+      INSERT INTO public.cup_tickets (pool_id, bettor_player_id, finalist_player_id, amount_cents, correction_of, created_by)
+      SELECT t.pool_id, t.bettor_player_id, t.finalist_player_id, -t.amount_cents, t.id, auth.uid()
+        FROM public.cup_tickets t
+       WHERE t.pool_id = p_pool_id AND t.finalist_player_id = p_player_id AND t.correction_of IS NULL
+         AND NOT EXISTS (SELECT 1 FROM public.cup_tickets c WHERE c.correction_of = t.id)
+      RETURNING amount_cents)
+    SELECT count(*), COALESCE(-sum(amount_cents), 0) INTO v_voided, v_cents FROM ins;
+    PERFORM set_config('windex.cup_close', '', true);
+    PERFORM set_config('windex.cup_treasurer', '', true);
+    PERFORM set_config('windex.cup_rpc', '', true);
+
+    v_void := public._cup_apool_void(p_pool_id);
+
+    PERFORM public._cup_audit(p_pool_id, 'scratch', p_player_id, '{}'::jsonb,
+      jsonb_build_object('reason', p_reason, 'pool_status', v_was, 'tickets_voided', v_voided,
+                         'voided_cents', v_cents, 'auto_tickets_reversed', v_reversed, 'apool_void', v_void));
+
+    IF v_was = 'closed' THEN
+      v_close := public._cup_prepaid_snapshot(p_pool_id, v_void);
+    END IF;
+
+    RETURN jsonb_build_object('pool_id', p_pool_id, 'player_id', p_player_id, 'pool_status_before', v_was,
+                              'tickets_voided', v_voided, 'voided_cents', v_cents, 'apool_void', v_void,
+                              'reclosed', false, 'close', v_close);
+  END IF;
+
+  IF v_was = 'closed' THEN
     v_reversed := public._cup_reopen_core(p_pool_id, auth.uid());   -- status is now 'open'
   END IF;
 
@@ -534,9 +577,6 @@ BEGIN
   -- Void every still-standing ticket on them (auto tickets included). The
   -- treasurer flag lets the reversal through after closes_at.
   PERFORM set_config('windex.cup_treasurer', 'on', true);
-  IF v_was = 'closed' AND v_prepaid THEN
-    PERFORM set_config('windex.cup_close', 'on', true);   -- the pool stays closed: bypass the window check
-  END IF;
   WITH ins AS (
     INSERT INTO public.cup_tickets (pool_id, bettor_player_id, finalist_player_id, amount_cents, correction_of, created_by)
     SELECT t.pool_id, t.bettor_player_id, t.finalist_player_id, -t.amount_cents, t.id, auth.uid()
@@ -545,7 +585,6 @@ BEGIN
        AND NOT EXISTS (SELECT 1 FROM public.cup_tickets c WHERE c.correction_of = t.id)
     RETURNING amount_cents)
   SELECT count(*), COALESCE(-sum(amount_cents), 0) INTO v_voided, v_cents FROM ins;
-  PERFORM set_config('windex.cup_close', '', true);
   PERFORM set_config('windex.cup_treasurer', '', true);
   PERFORM set_config('windex.cup_rpc', '', true);
 
@@ -555,15 +594,13 @@ BEGIN
     jsonb_build_object('reason', p_reason, 'pool_status', v_was, 'tickets_voided', v_voided,
                        'voided_cents', v_cents, 'auto_tickets_reversed', v_reversed, 'apool_void', v_void));
 
-  IF v_was = 'closed' AND v_prepaid THEN
-    v_close := public._cup_prepaid_snapshot(p_pool_id, v_void);
-  ELSIF v_was = 'closed' THEN
+  IF v_was = 'closed' THEN
     v_close := public._cup_close_core(p_pool_id, auth.uid());
   END IF;
 
   RETURN jsonb_build_object('pool_id', p_pool_id, 'player_id', p_player_id, 'pool_status_before', v_was,
                             'tickets_voided', v_voided, 'voided_cents', v_cents, 'apool_void', v_void,
-                            'reclosed', v_was = 'closed' AND NOT v_prepaid, 'close', v_close);
+                            'reclosed', v_was = 'closed', 'close', v_close);
 END;
 $$;
 
@@ -573,10 +610,12 @@ $$;
 REVOKE ALL ON FUNCTION public._cup_scratch_voided(UUID)            FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public._cup_prepaid_snapshot(UUID, BOOLEAN) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public._cup_close_prepaid(UUID, UUID)       FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public._cup_close_warnings_prepaid(UUID)    FROM PUBLIC, anon, authenticated, service_role;
 DO $$
 BEGIN
   IF has_function_privilege('authenticated', 'public._cup_close_prepaid(uuid, uuid)', 'EXECUTE')
-     OR has_function_privilege('authenticated', 'public._cup_prepaid_snapshot(uuid, boolean)', 'EXECUTE') THEN
+     OR has_function_privilege('authenticated', 'public._cup_prepaid_snapshot(uuid, boolean)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public._cup_close_warnings_prepaid(uuid)', 'EXECUTE') THEN
     RAISE EXCEPTION '074: an internal cup function is client-executable';
   END IF;
 END $$;
